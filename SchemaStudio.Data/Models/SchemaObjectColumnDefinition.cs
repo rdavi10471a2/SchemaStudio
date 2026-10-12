@@ -164,7 +164,7 @@ public sealed class SchemaObjectColumnDefinition
         set => SetField(ref _businessName, value);
     }
 
-    [StringLength(500)]
+    [StringLength(4000)]
     [Display(Name = "Business Description", Order = 110)]
     [Description("Business-facing description maintained for the saved Schema Studio column.")]
     public string? BusinessDescription
@@ -173,7 +173,7 @@ public sealed class SchemaObjectColumnDefinition
         set => SetField(ref _businessDescription, value);
     }
 
-    [StringLength(3200)]
+    [StringLength(4000)]
     [Display(Name = "Developer Notes", Order = 120)]
     [Description("Internal notes owned by the user and preserved independently from parser-driven synchronization.")]
     public string? DeveloperNotes

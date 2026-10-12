@@ -28,21 +28,25 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Remove="ExcedeDictionaryImporter\**\*.cs" />
     <Compile Remove="PipelineManager\**\*.cs" />
     <Compile Remove="RelationshipLoader\**\*.cs" />
     <Compile Remove="SchemaStudio.Data\**\*.cs" />
     <Compile Remove="SourceBackups\**\*.cs" />
     <Compile Remove="WEBSemanticModel\**\*.cs" />
+    <Content Remove="ExcedeDictionaryImporter\**\*" />
     <Content Remove="PipelineManager\**\*" />
     <Content Remove="RelationshipLoader\**\*" />
     <Content Remove="SchemaStudio.Data\**\*" />
     <Content Remove="SourceBackups\**\*" />
     <Content Remove="WEBSemanticModel\**\*" />
+    <EmbeddedResource Remove="ExcedeDictionaryImporter\**\*" />
     <EmbeddedResource Remove="PipelineManager\**\*" />
     <EmbeddedResource Remove="RelationshipLoader\**\*" />
     <EmbeddedResource Remove="SchemaStudio.Data\**\*" />
     <EmbeddedResource Remove="SourceBackups\**\*" />
     <EmbeddedResource Remove="WEBSemanticModel\**\*" />
+    <None Remove="ExcedeDictionaryImporter\**\*" />
     <None Remove="PipelineManager\**\*" />
     <None Remove="RelationshipLoader\**\*" />
     <None Remove="SchemaStudio.Data\**\*" />

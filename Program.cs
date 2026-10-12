@@ -69,6 +69,8 @@ namespace SchemaStudioWebViewer
             builder.Services.AddScoped(_ =>
                 new SchemaObjectColumnRepository(AppConfig.Current.ConnectionStrings.DefaultConnection));
             builder.Services.AddScoped(_ =>
+                new ExcedeCatalogRepository(AppConfig.Current.ConnectionStrings.DefaultConnection));
+            builder.Services.AddScoped(_ =>
                 new SqlObjectDependencyRepository(AppConfig.Current.ConnectionStrings.DefaultConnection));
             builder.Services.AddScoped(_ =>
                 new ReplicatedExcedeSourceRepository(AppConfig.Current.ConnectionStrings.DefaultConnection));

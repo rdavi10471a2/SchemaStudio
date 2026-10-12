@@ -4,24 +4,24 @@
         Title="Connections" Height="440" Width="720"
         WindowStartupLocation="CenterOwner" ResizeMode="NoResize">
     <StackPanel Margin="16">
-        <TextBlock Text="VVG_Silver connection — control tables + on-prem procs" FontWeight="Bold"/>
-        <TextBox x:Name="SilverTextBox" Height="62" TextWrapping="Wrap" AcceptsReturn="True"
+        <TextBlock Text="VVG_Bronze connection — control tables + bronze data/procs" FontWeight="Bold"/>
+        <TextBox x:Name="BronzeTextBox" Height="62" TextWrapping="Wrap" AcceptsReturn="True"
                  VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"/>
         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-            <Button Content="Test" Width="80" Click="TestSilver_Click"/>
-            <TextBlock x:Name="SilverStatus" Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            <Button Content="Test" Width="80" Click="TestBronze_Click"/>
+            <TextBlock x:Name="BronzeStatus" Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
         </StackPanel>
 
-        <TextBlock Text="VVG_SilverSQL connection — Fabric SQL Database (staging/dbo tables + merge proc)"
+        <TextBlock Text="Bronze Warehouse connection — Fabric Warehouse (staging/dbo tables + merge proc)"
                    FontWeight="Bold" Margin="0,16,0,0"/>
-        <TextBox x:Name="SilverSqlTextBox" Height="62" TextWrapping="Wrap" AcceptsReturn="True"
+        <TextBox x:Name="WarehouseTextBox" Height="62" TextWrapping="Wrap" AcceptsReturn="True"
                  VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"/>
         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-            <Button Content="Test" Width="80" Click="TestSilverSql_Click"/>
-            <TextBlock x:Name="SilverSqlStatus" Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            <Button Content="Test" Width="80" Click="TestWarehouse_Click"/>
+            <TextBlock x:Name="WarehouseStatus" Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
         </StackPanel>
         <TextBlock Foreground="#64748B" TextWrapping="Wrap" Margin="0,8,0,0"
-                   Text="Fabric uses Entra ID auth. Use the read-write SQL endpoint (…database.fabric.microsoft.com) with Authentication=Active Directory Interactive — the first Test opens a browser login."/>
+                   Text="Fabric uses Entra ID auth. Use the Warehouse SQL endpoint (…datawarehouse.fabric.microsoft.com) with Authentication=Active Directory Interactive — the first Test opens a browser login."/>
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
             <Button Content="Save" Width="90" Margin="0,0,8,0" Click="Save_Click"/>

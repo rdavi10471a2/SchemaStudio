@@ -107,7 +107,7 @@ public sealed class SchemaObjectDefinition
         set => SetField(ref _businessName, value);
     }
 
-    [StringLength(500)]
+    [StringLength(4000)]
     [Display(Name = "Business Description", Order = 70)]
     [Description("Business context and usage for this object.")]
     public string? BusinessDescription
@@ -116,7 +116,7 @@ public sealed class SchemaObjectDefinition
         set => SetField(ref _businessDescription, value);
     }
 
-    [StringLength(3200)]
+    [StringLength(4000)]
     [Display(Name = "Developer Notes", Order = 80)]
     [Description("Technical implementation notes for this object.")]
     public string? DeveloperNotes

@@ -23,7 +23,7 @@ public partial class BaseViewCreator : ComponentBase
 {
     private const string DefaultTargetDatabaseName = "VVGBI_Integrations";
     private const string DefaultTargetSchemaName = "dbo";
-    private const string DefaultMergeDestinationDatabaseName = "VVG_Silver";
+    private const string DefaultMergeDestinationDatabaseName = "VVG_Bronze";
     private const string DefaultMergeSchemaName = "dbo";
     private const string OutputShapeCte = "CTE";
     private const string OutputShapeStandard = "Standard";
@@ -104,6 +104,8 @@ public partial class BaseViewCreator : ComponentBase
     private bool UseRowVersionColumn { get => State.UseRowVersionColumn; set => State.UseRowVersionColumn = value; }
     private string GeneratedBatchMergeSql { get => State.GeneratedBatchMergeSql; set => State.GeneratedBatchMergeSql = value; }
     private string BatchMergeUnavailableReason { get => State.BatchMergeUnavailableReason; set => State.BatchMergeUnavailableReason = value; }
+    private string GeneratedGetChangesSql { get => State.GeneratedGetChangesSql; set => State.GeneratedGetChangesSql = value; }
+    private string GetChangesUnavailableReason { get => State.GetChangesUnavailableReason; set => State.GetChangesUnavailableReason = value; }
     private string ReplicatedSourcesError { get => State.ReplicatedSourcesError; set => State.ReplicatedSourcesError = value; }
     private string ActiveWorkspaceTab { get => State.ActiveWorkspaceTab; set => State.ActiveWorkspaceTab = value; }
     private bool HideSingleMergeTab { get => State.HideSingleMergeTab; set => State.HideSingleMergeTab = value; }
@@ -306,6 +308,12 @@ public partial class BaseViewCreator : ComponentBase
         if (ActiveWorkspaceTab == "batch")
         {
             RegenerateBatchMerge();
+        }
+
+        // Get Changes has no Generate button either; build its proc on arrival.
+        if (ActiveWorkspaceTab == "getchanges")
+        {
+            RegenerateGetChanges();
         }
 
         QueueSqlHighlight();
@@ -643,6 +651,14 @@ public partial class BaseViewCreator : ComponentBase
             await LoadSavedLookupRelationshipsAsync(selectedDatabase);
             ApplySavedLookupRelationships();
             ApplyRelationshipFilters();
+            // Raw bronze default: start with NO lookup joins projected. The base object documents the raw
+            // table (full column set, no enrichment); enabling a lookup join is an explicit per-relationship
+            // opt-in for silver. (Surrogate keys are already opt-in via SurrogateKeyDefinition.Include = false.)
+            foreach (var relationship in AllRelationships)
+            {
+                relationship.Include = false;
+                relationship.IncludeDisplayColumn = false;
+            }
             SeedSurrogateKeyCandidates();
             CollapseJoinGroups();
             DisplayColumnTypeCache.Clear();
@@ -655,11 +671,20 @@ public partial class BaseViewCreator : ComponentBase
             MergeDateFilterRange = DateRangePriorMonth;
             MergeSourceDb = "";
             MergeSourceSchema = DefaultMergeSchemaName;
-            MergeDestinationDb = DefaultMergeDestinationDatabaseName;
+            // Physical DB is an operator preference (e.g. VVG_Bronze); only seed the default when it's blank
+            // so loading/reloading a table does not wipe a value the operator typed.
+            if (string.IsNullOrWhiteSpace(MergeDestinationDb))
+            {
+                MergeDestinationDb = DefaultMergeDestinationDatabaseName;
+            }
             MergeDestinationSchema = DefaultMergeSchemaName;
             MergeDestinationTable = string.IsNullOrWhiteSpace(TargetTableName) ? "" : TargetTableName;
             GeneratedMergeSql = "";
             MergeUnavailableReason = "";
+            // Loading a different source table re-derives the Schema Studio header (business name,
+            // description, domain) for the new table instead of leaving the previous table's values.
+            ResetSchemaStudioContext();
+            await LoadSchemaStudioContextAsync();
             // Pull previously-authored comments from the deployed base view into the projection so
             // they show in Select Projection and flow into the regenerated SQL below.
             await ImportExistingViewCommentsAsync();
@@ -2138,6 +2163,7 @@ public partial class BaseViewCreator : ComponentBase
     private string GeneratedSqlDisplay => FrameWithUse(TargetDatabaseName, GeneratedSql, trailingGo: false);
     private string GeneratedCreateTableSqlDisplay => FrameWithUse(MergeDestinationDb, GeneratedCreateTableSql, trailingGo: false);
     private string GeneratedBatchMergeSqlDisplay => FrameWithUse(MergeDestinationDb, GeneratedBatchMergeSql, trailingGo: true);
+    private string GeneratedGetChangesSqlDisplay => FrameWithUse(MergeDestinationDb, GeneratedGetChangesSql, trailingGo: true);
 
     private static string FrameWithUse(string database, string coreSql, bool trailingGo)
     {
@@ -2170,6 +2196,9 @@ public partial class BaseViewCreator : ComponentBase
 
     private bool CanApplyBatchMergeSql =>
         !IsBusy && string.IsNullOrWhiteSpace(BatchMergeUnavailableReason) && !string.IsNullOrWhiteSpace(GeneratedBatchMergeSql) && !string.IsNullOrWhiteSpace(MergeDestinationDb);
+
+    private bool CanApplyGetChangesSql =>
+        !IsBusy && string.IsNullOrWhiteSpace(GetChangesUnavailableReason) && !string.IsNullOrWhiteSpace(GeneratedGetChangesSql) && !string.IsNullOrWhiteSpace(MergeDestinationDb);
 
     private async Task CopySqlAsync()
     {
@@ -2207,6 +2236,15 @@ public partial class BaseViewCreator : ComponentBase
         }
     }
 
+    private async Task CopyGetChangesSqlAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(GeneratedGetChangesSql))
+        {
+            await JSRuntime.InvokeVoidAsync("navigator.clipboard.writeText", GeneratedGetChangesSqlDisplay);
+            NotificationService.Notify(NotificationSeverity.Success, "GetChanges copied.", "", 3000);
+        }
+    }
+
     private Task ApplyViewSqlAsync() =>
         ApplyGeneratedSqlAsync($"view [{TargetSchemaName}].[{TargetViewName}]", TargetDatabaseName, GeneratedSql);
 
@@ -2215,6 +2253,9 @@ public partial class BaseViewCreator : ComponentBase
 
     private Task ApplyBatchMergeSqlAsync() =>
         ApplyGeneratedSqlAsync("batch merge procedure", MergeDestinationDb, GeneratedBatchMergeSql);
+
+    private Task ApplyGetChangesSqlAsync() =>
+        ApplyGeneratedSqlAsync("GetChanges procedure", MergeDestinationDb, GeneratedGetChangesSql);
 
     // Confirms, then executes the GO-free core against the shared connection with its default database set
     // to the target (see SqlScriptExecutionRepository). Runs through RunPageOperationAsync for busy state

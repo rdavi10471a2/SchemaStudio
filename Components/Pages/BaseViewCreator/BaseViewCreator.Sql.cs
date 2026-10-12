@@ -5,11 +5,14 @@ namespace SchemaStudioWebViewer.Components.Pages.BaseViewCreator;
 public partial class BaseViewCreator
 {
     private const string SourceDbColumnName = "SourceDB";
-    private const string SourceDbColumnType = "nvarchar(128)";
+    private const string SourceDbColumnType = "varchar(128)";
     private const string TableNameColumnName = "TableName";
-    private const string TableNameColumnType = "nvarchar(100)";
+    private const string TableNameColumnType = "varchar(100)";
     private const string RowVersionColumnName = "TS";
     private const string SourceTsColumnName = "SourceTS";
+    // Per-run log written by the batch bronze-load proc; conforms to the existing VVG_Silver.dbo.EtlMergeLog
+    // schema (plus DurationSeconds/Succeeded/ErrorMessage) and must be created in the Physical DB beforehand.
+    private const string EtlMergeLogTableName = "_EtlMergeLog";
 
     // Date-filter range tokens (stored in MergeDateFilterRange). Keep in sync with the Merge UI dropdown.
     private const string DateRange7 = "7d";
@@ -76,6 +79,63 @@ public partial class BaseViewCreator
         BatchMergeUnavailableReason = reason;
         SqlRenderVersion++;
         QueueSqlHighlight();
+    }
+
+    private void RegenerateGetChanges()
+    {
+        var projectionSpecs = BuildProjectionSpecs().ToList();
+        GeneratedGetChangesSql = string.Join(Environment.NewLine, BuildGetChangesSql(projectionSpecs, out var reason));
+        GetChangesUnavailableReason = reason;
+        SqlRenderVersion++;
+        QueueSqlHighlight();
+    }
+
+    // The proc the Fabric pipeline calls to read the windowed change-set from the BRONZE table (the one
+    // <Table>_Load fills). Named <OutputTable>_GetChanges (same token as the load proc) in the Physical DB,
+    // so a table's _Load and _GetChanges sit together. @AllTime = 1 returns the whole table; otherwise it
+    // filters on the Date Filter column with the same window the load used. SELECT * -- bronze already holds
+    // exactly the projected columns.
+    private List<string> BuildGetChangesSql(IReadOnlyList<ProjectionSpec> projectionSpecs, out string unavailableReason)
+    {
+        unavailableReason = "";
+        var outputTableToken = SanitizeAliasToken(string.IsNullOrWhiteSpace(TargetTableName) ? TargetViewName : TargetTableName);
+        if (string.IsNullOrWhiteSpace(outputTableToken) || projectionSpecs.Count == 0)
+        {
+            unavailableReason = "Load a table and select at least one column to generate the GetChanges procedure.";
+            return new List<string>();
+        }
+
+        var procName = QualifiedName(MergeDestinationSchema, $"{outputTableToken}_GetChanges");
+        var bronzeTable = QualifiedName(MergeDestinationSchema, string.IsNullOrWhiteSpace(MergeDestinationTable) ? TargetViewName : MergeDestinationTable);
+
+        // No params or filter: <Table>_Load already truncated + loaded bronze to the desired window, so the
+        // bronze table IS the change-set. Explicit column list (SourceDB, TableName, then every projected
+        // column) -- never SELECT *, so adding a column stays a deliberate change.
+        var columns = new List<string> { SourceDbColumnName, TableNameColumnName };
+        columns.AddRange(projectionSpecs.Select(DestColumnName));
+
+        var lines = new List<string>
+        {
+            "-- =============================================================================",
+            "-- Returns the whole bronze table for the Fabric warehouse merge. No params or filter needed:",
+            "-- <Table>_Load already loaded bronze to the desired window, so the table it reads IS the window.",
+            "-- =============================================================================",
+            $"CREATE OR ALTER PROCEDURE {procName}",
+            "AS",
+            "BEGIN",
+            "    SET NOCOUNT ON;",
+            "",
+            "    SELECT"
+        };
+
+        for (var index = 0; index < columns.Count; index++)
+        {
+            lines.Add(index == 0 ? $"          {QuoteIdentifier(columns[index])}" : $"        , {QuoteIdentifier(columns[index])}");
+        }
+
+        lines.Add($"    FROM {bronzeTable};");
+        lines.Add("END;");
+        return lines;
     }
 
     private List<string> BuildStandardSql(IReadOnlyList<ProjectionSpec> projectionSpecs)
@@ -356,52 +416,67 @@ public partial class BaseViewCreator
         return lines;
     }
 
-    // Builds a self-contained T-SQL script that loops the VVG_Silver control table and runs one
-    // dynamic MERGE per replicated source. The MERGE is emitted once as a template whose source
-    // database appears as a sentinel token in two forms -- bracketed [__SOURCE_DB__] in the FROM/JOIN
-    // identifiers and quoted '__SOURCE_DB__' as the [SourceDB] column value; the generated cursor
-    // REPLACEs both with each row's ReplicatedDBName before EXEC sp_executesql.
+    // Builds a self-contained T-SQL script: a stored proc (in the Physical DB) that TRUNCATEs the bronze
+    // destination then loops the enabled [dbo].[_ReplicatedExcedeSources] (Physical DB), running one INSERT..SELECT per source
+    // (NO merge -- bronze is a full snapshot; the merge into silver happens downstream in Fabric). The
+    // source database is a sentinel token the loop REPLACEs per row -- bracketed [__SOURCE_DB__] in the
+    // FROM/JOIN identifiers and quoted '__SOURCE_DB__' as the [SourceDB] value. The body is wrapped in
+    // TRY/CATCH; every run writes one EtlMergeLog row (rows loaded as Inserted/Total, duration in seconds,
+    // success/error) and re-throws on failure so the pipeline aborts. The EtlMergeLog table must already exist
+    // in the Physical DB (conforms to VVG_Silver.dbo.EtlMergeLog + the new timing/success fields).
     private List<string> BuildBatchMergeSql(IReadOnlyList<ProjectionSpec> projectionSpecs, out string unavailableReason)
     {
-        if (!TryPrepareMergeSpecs(projectionSpecs, out var tsSpec, out var keySpecs, out unavailableReason))
+        unavailableReason = "";
+        if (projectionSpecs.Count == 0)
         {
+            unavailableReason = "Load a table and select at least one column to generate the batch load.";
             return new List<string>();
         }
 
         var sourceSchema = string.IsNullOrWhiteSpace(MergeSourceSchema) ? SelectedSchemaName : MergeSourceSchema.Trim();
+        var destinationTable = QualifiedName(MergeDestinationDb, MergeDestinationSchema, string.IsNullOrWhiteSpace(MergeDestinationTable) ? TargetViewName : MergeDestinationTable);
 
-        // The source database becomes a sentinel token the loop replaces per row -- once as the
-        // FROM/JOIN identifier and once as the quoted [SourceDB] column value.
-        var templateLines = BuildMergeStatementLines(
+        // One INSERT..SELECT, emitted once as a template; the source db is the sentinel the loop REPLACEs.
+        var templateLines = BuildBatchExtractLines(
             projectionSpecs,
-            keySpecs,
-            tsSpec,
+            destinationTable,
             $"'{BatchSourceDbToken}'",
             BatchSourceDbToken,
             sourceSchema);
 
-        // Embed the MERGE template in an nvarchar literal: every ' is doubled so the literal survives.
+        // Embed the template in an nvarchar literal: every ' is doubled so the literal survives.
         var template = string.Join(Environment.NewLine, templateLines).Replace("'", "''");
 
         // QualifiedName emits the source token bracketed (e.g. [__SOURCE_DB__]); match that in REPLACE.
         var sourceDbTokenSql = QuoteIdentifier(BatchSourceDbToken);
 
-        // Wrap the loop in a stored procedure named MergeExcede<OutputTableName> created in the
-        // destination database/schema (e.g. [dbo].[MergeExcedeCOEMP]).
+        // Load proc + run log live in the Physical DB (the USE wrapper targets it). The proc is named
+        // <OutputTable>_Load (table first) so it groups next to its table in object explorer; e.g. [dbo].[COEMP_Load].
         var outputTableToken = SanitizeAliasToken(string.IsNullOrWhiteSpace(TargetTableName) ? TargetViewName : TargetTableName);
-        var procName = QualifiedName(MergeDestinationSchema, $"MergeExcede{outputTableToken}");
+        var procName = QualifiedName(MergeDestinationSchema, $"{outputTableToken}_Load");
+        var logTable = QualifiedName(MergeDestinationSchema, EtlMergeLogTableName);
+        var tableLiteral = QuoteSqlLiteral(SelectedTableName);
 
         var lines = new List<string>
         {
             "-- =============================================================================",
-            "-- Batch incremental MERGE across every replicated Excede source, wrapped as a stored proc.",
-            "-- Loops VVG_Silver.dbo.ReplicatedExcedeSources and runs one MERGE per row, retargeting the",
-            "-- source database for each ReplicatedDBName -- used both as the FROM/JOIN identifier and as",
-            "-- the [SourceDB] column value. QUOTENAME guards the injected identifier.",
+            "-- Batch bronze load across every replicated Excede source, wrapped as a stored proc.",
+            "-- TRUNCATEs the destination then loops the ENABLED [dbo].[_ReplicatedExcedeSources] rows, running one",
+            "-- INSERT..SELECT per source (NO merge -- the merge into silver runs downstream in Fabric),",
+            "-- retargeting the source database per ReplicatedDBName. One EtlLoadLog row per run; re-throws on error.",
             "-- =============================================================================",
             $"CREATE OR ALTER PROCEDURE {procName}",
+            "    @AllTime  bit  = 0,     -- 1 = ignore the window, load all history (pipeline sets this)",
+            "    @FromDate date = NULL   -- explicit start date; NULL falls back to the selected window",
             "AS",
             "SET NOCOUNT ON;",
+            "",
+            "DECLARE @StartUtc      datetime2(3) = SYSUTCDATETIME();",
+            "DECLARE @RowsLoaded    bigint       = 0;",
+            "-- Resolve the effective window once: @AllTime wins, then @FromDate, then the tab's selected range.",
+            "DECLARE @EffectiveFrom date =",
+            "    CASE WHEN @AllTime = 1 THEN CAST('19000101' AS date)",
+            $"         ELSE ISNULL(@FromDate, {BuildDateFilterThreshold(MergeDateFilterRange)}) END;",
             "",
             "DECLARE @ReplicatedDB  sysname;",
             "DECLARE @sql           nvarchar(max);",
@@ -409,27 +484,149 @@ public partial class BaseViewCreator
             template,
             "';",
             "",
-            "DECLARE source_cursor CURSOR LOCAL FAST_FORWARD FOR",
-            "    SELECT ReplicatedDBName",
-            "    FROM VVG_Silver.dbo.ReplicatedExcedeSources",
-            "    ORDER BY ReplicatedDBName;",
+            "BEGIN TRY",
+            $"    TRUNCATE TABLE {destinationTable};",
             "",
-            "OPEN source_cursor;",
-            "FETCH NEXT FROM source_cursor INTO @ReplicatedDB;",
+            "    DECLARE source_cursor CURSOR LOCAL FAST_FORWARD FOR",
+            "        SELECT ReplicatedDBName",
+            "        FROM [dbo].[_ReplicatedExcedeSources]",
+            "        WHERE IsEnabled = 1",
+            "        ORDER BY ReplicatedDBName;",
             "",
-            "WHILE @@FETCH_STATUS = 0",
-            "BEGIN",
-            $"    SET @sql = REPLACE(@template, '{sourceDbTokenSql}', QUOTENAME(@ReplicatedDB));",
-            $"    SET @sql = REPLACE(@sql, '''{BatchSourceDbToken}''', ''''+@ReplicatedDB+'''');",
-            "",
-            "    EXEC sys.sp_executesql @sql;",
-            "",
+            "    OPEN source_cursor;",
             "    FETCH NEXT FROM source_cursor INTO @ReplicatedDB;",
-            "END",
             "",
-            "CLOSE source_cursor;",
-            "DEALLOCATE source_cursor;"
+            "    WHILE @@FETCH_STATUS = 0",
+            "    BEGIN",
+            $"        SET @sql = REPLACE(@template, '{sourceDbTokenSql}', QUOTENAME(@ReplicatedDB));",
+            $"        SET @sql = REPLACE(@sql, '''{BatchSourceDbToken}''', ''''+@ReplicatedDB+'''');",
+            "",
+            "        EXEC sys.sp_executesql @sql, N'@EffectiveFrom date', @EffectiveFrom;",
+            "        SET @RowsLoaded += @@ROWCOUNT;",
+            "",
+            "        FETCH NEXT FROM source_cursor INTO @ReplicatedDB;",
+            "    END",
+            "",
+            "    CLOSE source_cursor;",
+            "    DEALLOCATE source_cursor;",
+            "",
+            $"    INSERT INTO {logTable}",
+            "    (",
+            "          [BronzeTableName]",
+            "        , [Inserted]",
+            "        , [Updated]",
+            "        , [Total]",
+            "        , [RunUtc]",
+            "        , [DurationSeconds]",
+            "        , [Succeeded]",
+            "        , [ErrorMessage]",
+            "    )",
+            "    VALUES",
+            "    (",
+            $"          {tableLiteral}",
+            "        , @RowsLoaded",
+            "        , 0",
+            "        , @RowsLoaded",
+            "        , @StartUtc",
+            "        , DATEDIFF(SECOND, @StartUtc, SYSUTCDATETIME())",
+            "        , 1",
+            "        , NULL",
+            "    );",
+            "END TRY",
+            "BEGIN CATCH",
+            "    -- Release the cursor if the failure happened mid-loop.",
+            "    IF CURSOR_STATUS('local', 'source_cursor') >= 0",
+            "    BEGIN",
+            "        CLOSE source_cursor;",
+            "        DEALLOCATE source_cursor;",
+            "    END",
+            "",
+            $"    INSERT INTO {logTable}",
+            "    (",
+            "          [BronzeTableName]",
+            "        , [Inserted]",
+            "        , [Updated]",
+            "        , [Total]",
+            "        , [RunUtc]",
+            "        , [DurationSeconds]",
+            "        , [Succeeded]",
+            "        , [ErrorMessage]",
+            "    )",
+            "    VALUES",
+            "    (",
+            $"          {tableLiteral}",
+            "        , @RowsLoaded",
+            "        , 0",
+            "        , @RowsLoaded",
+            "        , @StartUtc",
+            "        , DATEDIFF(SECOND, @StartUtc, SYSUTCDATETIME())",
+            "        , 0",
+            "        , ERROR_MESSAGE()",
+            "    );",
+            "",
+            "    THROW;  -- re-raise so the Fabric pipeline sees the failure",
+            "END CATCH;"
         };
+
+        return lines;
+    }
+
+    // One source's INSERT..SELECT: appends the projection (SourceDB + TableName leading, then every selected
+    // column, with the rowversion converted to bigint) from the source table into the bronze destination.
+    // sourceDatabase qualifies the FROM/JOIN tables -- a real db or the per-row sentinel token.
+    private List<string> BuildBatchExtractLines(
+        IReadOnlyList<ProjectionSpec> projectionSpecs,
+        string destinationTable,
+        string countryDbSourceExpression,
+        string sourceDatabase,
+        string sourceSchema)
+    {
+        var lines = new List<string>
+        {
+            $"INSERT INTO {destinationTable}",
+            "("
+        };
+
+        // Destination column list, in the SAME order the CREATE TABLE emits them: SourceDB, TableName, cols.
+        lines.Add($"{ProjectionPrefix(true)}{QuoteIdentifier(SourceDbColumnName)}");
+        lines.Add($"{ProjectionPrefix(false)}{QuoteIdentifier(TableNameColumnName)}");
+        foreach (var spec in projectionSpecs)
+        {
+            lines.Add($"{ProjectionPrefix(false)}{QuoteIdentifier(DestColumnName(spec))}");
+        }
+
+        lines.Add(")");
+        lines.Add("SELECT");
+        lines.Add($"    {ProjectionPrefix(true)}{countryDbSourceExpression} AS {QuoteIdentifier(SourceDbColumnName)}");
+        lines.Add($"    {ProjectionPrefix(false)}{QuoteSqlLiteral(SelectedTableName)} AS {QuoteIdentifier(TableNameColumnName)}");
+        foreach (var spec in projectionSpecs)
+        {
+            // Rowversion -> bigint (dest column is SourceTS); everything else keeps its source projection
+            // (surrogate specs have their baked design-time SourceDB retargeted to the per-row value).
+            var expression = string.Equals(spec.OutputColumnName, RowVersionColumnName, StringComparison.OrdinalIgnoreCase)
+                ? $"CONVERT(bigint, {QualifyBaseColumnRef(RowVersionColumnName)}) AS {QuoteIdentifier(DestColumnName(spec))}"
+                : RetargetSurrogateSourceDb(spec.SourceProjection, countryDbSourceExpression);
+            lines.Add($"    {ProjectionPrefix(false)}{expression}");
+        }
+
+        lines.Add($"    FROM {QualifiedName(sourceDatabase, sourceSchema, SelectedTableName)} AS {QuoteIdentifier(BaseAlias)} WITH (NOLOCK)");
+        foreach (var relationship in GetProjectionJoinDependencies(projectionSpecs))
+        {
+            foreach (var joinLine in BuildMergeJoinLines(relationship, sourceDatabase, withNoLock: true))
+            {
+                lines.Add($"    {joinLine}");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(MergeDateFilterColumn))
+        {
+            lines.Add($"    WHERE {QuoteIdentifier(BaseAlias)}.{QuoteIdentifier(MergeDateFilterColumn.Trim())} >= @EffectiveFrom;");
+        }
+        else
+        {
+            // No date column selected -> full load each source; terminate the statement on the last FROM/JOIN line.
+            lines[lines.Count - 1] += ";";
+        }
 
         return lines;
     }
@@ -463,7 +660,7 @@ public partial class BaseViewCreator
         _ => "DATEADD(DAY, -30, CAST(GETDATE() AS date))" // DateRange30 (default)
     };
 
-    private IEnumerable<string> BuildMergeJoinLines(TableSchemaRelationshipInfo relationship, string sourceDatabase)
+    private IEnumerable<string> BuildMergeJoinLines(TableSchemaRelationshipInfo relationship, string sourceDatabase, bool withNoLock = false)
     {
         var alias = BuildLookupAlias(relationship);
         var predicates = relationship.Columns
@@ -474,7 +671,8 @@ public partial class BaseViewCreator
             predicates = predicates.Append($"{QuoteIdentifier(alias)}.{QuoteIdentifier(relationship.LookupFilterColumnName)} = {QuoteSqlLiteral(relationship.LookupFilterValue)}");
         }
 
-        yield return $"{relationship.SelectedJoinType} {QualifiedName(sourceDatabase, relationship.ReferencedSchemaName, relationship.ReferencedTableName)} AS {QuoteIdentifier(alias)} ON {string.Join(" AND ", predicates)}";
+        var nolock = withNoLock ? " WITH (NOLOCK)" : "";
+        yield return $"{relationship.SelectedJoinType} {QualifiedName(sourceDatabase, relationship.ReferencedSchemaName, relationship.ReferencedTableName)} AS {QuoteIdentifier(alias)}{nolock} ON {string.Join(" AND ", predicates)}";
     }
 
     private void AddProjectionLines(ICollection<string> lines, IReadOnlyList<string> projectionLines, string emptyProjectionLine, string linePrefix = "")

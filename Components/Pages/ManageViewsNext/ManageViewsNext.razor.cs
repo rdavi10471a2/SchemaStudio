@@ -590,16 +590,6 @@ public partial class ManageViewsNext
                 return "Source Table is required when Base Object is checked.";
             }
 
-            if (string.IsNullOrWhiteSpace(model.ETLPopulationJobName))
-            {
-                return "ETL Population Job Name is required when Base Object is checked.";
-            }
-
-            if (string.IsNullOrWhiteSpace(model.ETLMergeProcedureName))
-            {
-                return "ETL Merge Procedure Name is required when Base Object is checked.";
-            }
-
             var duplicate = await SchemaObjectRepository.GetBaseObjectBySourceTableAsync(
                 model.DatabaseId,
                 model.SourceTableName,

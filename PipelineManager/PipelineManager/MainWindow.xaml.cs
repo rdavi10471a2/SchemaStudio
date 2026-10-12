@@ -111,7 +111,7 @@ public partial class MainWindow : Window
                 Tables.Add(table);
             }
 
-            AddTableCombo.ItemsSource = await _repo.GetSilverTableNamesAsync();
+            AddTableCombo.ItemsSource = await _repo.GetBronzeTableNamesAsync();
 
             if (PipelineList.SelectedItem is null && Pipelines.Count > 0)
             {
@@ -299,7 +299,7 @@ public partial class MainWindow : Window
         }
 
         if (Tables.Any(t => t.PipelineName == pipeline.PipelineName &&
-                            string.Equals(t.SilverTableName, name, StringComparison.OrdinalIgnoreCase)))
+                            string.Equals(t.BronzeTableName, name, StringComparison.OrdinalIgnoreCase)))
         {
             StatusText.Text = $"\"{name}\" is already in {pipeline.PipelineName}.";
             return;
@@ -310,14 +310,13 @@ public partial class MainWindow : Window
         Tables.Add(new PipelineTable
         {
             PipelineName = pipeline.PipelineName,
-            SilverTableName = name,
+            BronzeTableName = name,
             GroupSeq = seq,
             Enabled = true,
-            MergeProc = ProcNaming.MergeExcedeProc(name),
-            GetProc = ProcNaming.GetProc(name),
-            SilverSqlStagingTable = ProcNaming.SilverSqlStagingTable(name),
-            SilverSqlDboTable = ProcNaming.SilverSqlDboTable(name),
-            SilverSqlProc = ProcNaming.SilverSqlMergeProc(name)
+            LoadProc = ProcNaming.LoadProc(name),
+            GetChangesProc = ProcNaming.GetChangesProc(name),
+            WarehouseTable = ProcNaming.WarehouseTable(name),
+            WarehouseMergeProc = ProcNaming.WarehouseMergeProc(name)
         });
         _tablesView.Refresh();
     }
@@ -329,7 +328,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (MessageBox.Show($"Delete table \"{table.SilverTableName}\" from this pipeline?",
+        if (MessageBox.Show($"Delete table \"{table.BronzeTableName}\" from this pipeline?",
                 "Delete table", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
         {
             return;
@@ -359,43 +358,96 @@ public partial class MainWindow : Window
 
         try
         {
-            StatusText.Text = $"Validating {table.SilverTableName}...";
+            StatusText.Text = $"Validating {table.BronzeTableName}...";
 
-            // VVG_Silver: the base table and the on-prem procs.
+            // Bronze (on-prem): the base table and the on-prem procs.
             var missing = (await _repo!.GetMissingObjectsAsync(
-                    new[] { "dbo." + table.SilverTableName, table.MergeProc, table.GetProc }))
-                .Select(n => "VVG_Silver: " + n)
+                    new[] { "dbo." + table.BronzeTableName, table.LoadProc, table.GetChangesProc }))
+                .Select(n => "Bronze: " + n)
                 .ToList();
 
-            // VVG_SilverSQL (Fabric): the staging/dbo tables and the merge proc.
-            var checkedFabric = AppSettings.Current.HasSilverSqlConnection;
-            if (checkedFabric)
+            // Warehouse (Fabric): the staging/dbo tables and the merge proc.
+            var checkedWarehouse = AppSettings.Current.HasWarehouseConnection;
+            if (checkedWarehouse)
             {
-                var fabricRepo = new PipelineRepository(AppSettings.Current.SilverSqlConnectionString);
-                missing.AddRange((await fabricRepo.GetMissingObjectsAsync(
-                        new[] { table.SilverSqlStagingTable, table.SilverSqlDboTable, table.SilverSqlProc }))
-                    .Select(n => "VVG_SilverSQL: " + n));
+                var warehouseRepo = new PipelineRepository(AppSettings.Current.WarehouseConnectionString);
+                missing.AddRange((await warehouseRepo.GetMissingObjectsAsync(
+                        new[] { table.WarehouseTable, table.WarehouseMergeProc }))
+                    .Select(n => "Warehouse: " + n));
             }
 
             if (missing.Count == 0)
             {
-                var note = checkedFabric
+                var note = checkedWarehouse
                     ? "All 6 objects exist."
-                    : "VVG_Silver objects exist.\n\n(VVG_SilverSQL connection not set — Fabric-side not checked.)";
-                MessageBox.Show($"{table.SilverTableName}: {note}", "Validation passed",
+                    : "Bronze objects exist.\n\n(Warehouse connection not set — Fabric-side not checked.)";
+                MessageBox.Show($"{table.BronzeTableName}: {note}", "Validation passed",
                     MessageBoxButton.OK, MessageBoxImage.Information);
-                StatusText.Text = $"{table.SilverTableName}: OK.";
+                StatusText.Text = $"{table.BronzeTableName}: OK.";
             }
             else
             {
-                MessageBox.Show($"{table.SilverTableName} — missing:\n\n• " + string.Join("\n• ", missing),
+                MessageBox.Show($"{table.BronzeTableName} — missing:\n\n• " + string.Join("\n• ", missing),
                     "Validation — missing objects", MessageBoxButton.OK, MessageBoxImage.Warning);
-                StatusText.Text = $"{table.SilverTableName}: {missing.Count} object(s) missing.";
+                StatusText.Text = $"{table.BronzeTableName}: {missing.Count} object(s) missing.";
             }
         }
         catch (Exception ex)
         {
             StatusText.Text = "Validate failed: " + ex.Message;
+        }
+    }
+
+    /// <summary>Introspects the selected bronze table and opens the warehouse script preview + Apply window.</summary>
+    private async void GenerateWarehouse_Click(object sender, RoutedEventArgs e)
+    {
+        if (TablesGrid.SelectedItem is not PipelineTable table)
+        {
+            MessageBox.Show("Select a table row in the grid first.", "Generate Ingestion",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (!EnsureRepo())
+        {
+            MessageBox.Show("No bronze connection is configured — open Settings and set VVG_Bronze.",
+                "Generate Ingestion", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        try
+        {
+            BusyText.Text = $"Introspecting {table.BronzeTableName} and generating ingestion objects…";
+            BusyOverlay.Visibility = Visibility.Visible;
+            StatusText.Text = $"Introspecting {table.BronzeTableName}...";
+            var columns = await _repo!.GetBronzeColumnsAsync(table.BronzeTableName);
+            if (columns.Count == 0)
+            {
+                MessageBox.Show($"No columns found for dbo.{table.BronzeTableName} in the bronze database " +
+                    "(check the table exists and that VVG_Bronze points at the right database).",
+                    "Generate Ingestion", MessageBoxButton.OK, MessageBoxImage.Warning);
+                StatusText.Text = "Ready.";
+                return;
+            }
+
+            var pk = await _repo.GetBronzePrimaryKeyColumnsAsync(table.BronzeTableName);
+            var script = Services.WarehouseCodeGen.Build(table.BronzeTableName, columns, pk);
+
+            BusyOverlay.Visibility = Visibility.Collapsed;   // hide before the modal preview so it isn't dimmed behind it
+            new WarehouseScriptWindow(table.BronzeTableName, script.Artifacts,
+                AppSettings.Current.WarehouseConnectionString) { Owner = this }.ShowDialog();
+
+            StatusText.Text = $"Generated ingestion objects for {table.BronzeTableName}.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Generate ingestion failed.";
+            MessageBox.Show("Generate ingestion failed:\n\n" + ex.Message, "Generate Ingestion",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            BusyOverlay.Visibility = Visibility.Collapsed;
         }
     }
 }

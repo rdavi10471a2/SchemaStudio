@@ -379,6 +379,15 @@
                                           title="Discard unsaved edits for this view definition and reload its last saved values."
                                           Click="@ResetEditorAsync"
                                           Disabled="@IsBusy" />
+                            @if (CanFillFromExcede)
+                            {
+                                <RadzenButton Text="Fill from Excede"
+                                              Icon="download"
+                                              ButtonStyle="ButtonStyle.Secondary"
+                                              title="Load the raw columns straight from the source table and fill business name/description from the Excede dictionary catalog. Review, then Save."
+                                              Click="@FillFromExcedeAsync"
+                                              Disabled="@IsBusy" />
+                            }
                             <RadzenButton Text="Save All"
                                           Icon="save"
                                           title="Save the view definition and all edited column metadata together."

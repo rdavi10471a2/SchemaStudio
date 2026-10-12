@@ -94,8 +94,8 @@
                         <input value="@TargetViewName" @oninput="OnTargetViewNameChanged" />
                     </label>
                     <label>
-                        @HelpLabel("Physical DB (Silver)", "Database for the Create Table and Batch Merge objects (the physical / silver layer). Used in their USE statement and as the Apply target. Defaults to VVG_Silver.")
-                        <input @bind="MergeDestinationDb" placeholder="VVG_Silver" />
+                        @HelpLabel("Physical DB", "Database for the physical table (Create Table) and the merge proc (Batch Merge). Used in their USE statement and as the Apply target. The view itself goes to the Target Database above. Defaults to VVG_Bronze.")
+                        <input @bind="MergeDestinationDb" placeholder="VVG_Bronze" />
                     </label>
                 </div>
                 <div class="bvg-target-actions">
@@ -141,6 +141,8 @@
                 <button type="button" class="@TabClass("sql")" @onclick='() => SetWorkspaceTab("sql")'>Generated SQL</button>
                 <button type="button" class="@TabClass("table")" @onclick='() => SetWorkspaceTab("table")'>Create Table</button>
                 <button type="button" class="@TabClass("batch")" @onclick='() => SetWorkspaceTab("batch")'>Batch Merge</button>
+                <button type="button" class="@TabClass("getchanges")" @onclick='() => SetWorkspaceTab("getchanges")'>Get Changes</button>
+                <button type="button" class="@TabClass("schemastudio")" @onclick="OpenSchemaStudioTabAsync">Schema Studio</button>
                 @if (!HideSingleMergeTab)
                 {
                     <button type="button" class="@TabClass("merge")" @onclick='() => SetWorkspaceTab("merge")'>Single Merge</button>
@@ -157,6 +159,46 @@
                     </div>
                     <div @key='$"sql-{SqlRenderVersion}"' class="sql-code-container bvg-sql-output">
                         <pre class="language-sql"><code class="language-sql">@GeneratedSqlDisplay</code></pre>
+                    </div>
+                }
+                else if (ActiveWorkspaceTab == "schemastudio")
+                {
+                    <div class="bvg-target" style="padding:1rem; max-width:640px;">
+                        <h2>Save to Schema Studio</h2>
+                        <p>Saves this source table as a raw base object (header + every projection column).
+                           No deployed view required; business metadata is pulled from the Excede dictionary
+                           catalog where available.</p>
+                        <div class="bvg-form-grid">
+                            <label class="bvg-wide">
+                                @HelpLabel("Business Name", "Friendly name for the base object header. Pre-filled from the Excede dictionary table when available.")
+                                <input @bind="SsBusinessName" placeholder="Business name" />
+                            </label>
+                            <label>
+                                @HelpLabel("Domain", "Functional area for this base object. Defaults to Unknown.")
+                                <select @bind="SsDomain">
+                                    @foreach (var domain in SsDomainOptions)
+                                    {
+                                        <option value="@domain">@domain</option>
+                                    }
+                                </select>
+                            </label>
+                            <label class="bvg-wide">
+                                <input type="checkbox" @bind="SsIsBaseObject" /> Is base object @HelpIcon("Checked (the default here) marks the saved object as a base object that claims this source table. Uncheck when saving a non-base item (e.g. a derived or composed view) that does not own a physical table.")
+                            </label>
+                            <label class="bvg-wide">
+                                @HelpLabel("Business Description", "Optional description for the base object header.")
+                                <textarea rows="3" @bind="SsBusinessDescription"></textarea>
+                            </label>
+                            <label class="bvg-wide">
+                                @HelpLabel("Developer Notes", "Optional internal notes. Preserved across re-saves.")
+                                <textarea rows="3" @bind="SsDeveloperNotes"></textarea>
+                            </label>
+                        </div>
+                        <div class="bvg-target-actions">
+                            <button type="button" class="bvg-button" @onclick="SaveToSchemaStudioAsync" disabled="@(!CanSaveToSchemaStudio)">
+                                @(SchemaStudioSaving ? "Saving..." : "Save to Schema Studio")
+                            </button>
+                        </div>
                     </div>
                 }
                 else if (ActiveWorkspaceTab == "table")
@@ -294,6 +336,36 @@
                     {
                         <div @key='$"batch-{SqlRenderVersion}"' class="sql-code-container bvg-sql-output">
                             <pre class="language-sql"><code class="language-sql">@GeneratedBatchMergeSqlDisplay</code></pre>
+                        </div>
+                    }
+                }
+                else if (ActiveWorkspaceTab == "getchanges")
+                {
+                    <section class="bvg-merge-config">
+                        <header class="bvg-merge-config-header">
+                            <span class="bvg-group-label">Get Changes — windowed read from the bronze table for Fabric</span>
+                        </header>
+                        <div class="bvg-create-table-controls bvg-merge-controls">
+                            <p>
+                                Generates <code>CREATE OR ALTER PROCEDURE</code> named <code>&lt;Table&gt;_GetChanges</code> in the
+                                Physical DB. The Fabric pipeline calls it to read the full bronze table for the warehouse merge.
+                                No params or filter: <code>&lt;Table&gt;_Load</code> already loaded bronze to the desired window,
+                                so the table it reads IS the window.
+                            </p>
+                            <div class="bvg-merge-source-actions">
+                                <button type="button" class="bvg-button secondary" @onclick="CopyGetChangesSqlAsync" disabled="@(!string.IsNullOrWhiteSpace(GetChangesUnavailableReason) || string.IsNullOrWhiteSpace(GeneratedGetChangesSql))">Copy</button>
+                                <button type="button" class="bvg-button primary" @onclick="ApplyGetChangesSqlAsync" disabled="@(!CanApplyGetChangesSql)" title="Create/alter this GetChanges procedure in the physical database on the shared connection.">Apply</button>
+                            </div>
+                        </div>
+                    </section>
+                    @if (!string.IsNullOrWhiteSpace(GetChangesUnavailableReason))
+                    {
+                        <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat">@GetChangesUnavailableReason</RadzenAlert>
+                    }
+                    else
+                    {
+                        <div @key='$"getchanges-{SqlRenderVersion}"' class="sql-code-container bvg-sql-output">
+                            <pre class="language-sql"><code class="language-sql">@GeneratedGetChangesSqlDisplay</code></pre>
                         </div>
                     }
                 }

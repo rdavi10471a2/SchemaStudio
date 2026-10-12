@@ -2,7 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:PipelineManager"
-        Title="Pipeline Manager — VVG_Silver control plane" Height="680" Width="1500">
+        Title="Pipeline Manager — Bronze control plane" Height="680" Width="1500">
+    <Grid>
     <DockPanel>
         <ToolBarTray DockPanel.Dock="Top">
             <ToolBar>
@@ -54,6 +55,7 @@
                         <ComboBox x:Name="AddTableCombo" Width="200" IsEditable="True"/>
                         <Button Content="Add" Margin="8,0,0,0" Padding="12,2" Click="AddTable_Click"/>
                         <Button Content="Validate" Margin="20,0,0,0" Padding="12,2" Click="Validate_Click"/>
+                        <Button Content="Generate Ingestion" Margin="8,0,0,0" Padding="12,2" Click="GenerateWarehouse_Click"/>
                         <Button Content="Delete Row" Margin="8,0,0,0" Padding="12,2" Click="DeleteTable_Click"/>
                         <Button Content="Save" Margin="20,0,0,0" Padding="12,2" Click="SaveTables_Click"/>
                     </StackPanel>
@@ -61,7 +63,7 @@
                 <DataGrid x:Name="TablesGrid" ItemsSource="{Binding Tables}" AutoGenerateColumns="False"
                           CanUserAddRows="False" SelectionMode="Single" GridLinesVisibility="Horizontal">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="Silver Table" Binding="{Binding SilverTableName}" Width="150"/>
+                        <DataGridTextColumn Header="Bronze Table" Binding="{Binding BronzeTableName}" Width="150"/>
                         <DataGridTextColumn Header="Seq" Binding="{Binding GroupSeq}" Width="50"/>
                         <DataGridCheckBoxColumn Header="Enabled" Binding="{Binding Enabled}" Width="65"/>
                         <DataGridCheckBoxColumn Header="AllTime" Binding="{Binding AllTime}" Width="60"/>
@@ -73,14 +75,23 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="Merge Proc" Binding="{Binding MergeProc}" Width="180"/>
-                        <DataGridTextColumn Header="Get Proc" Binding="{Binding GetProc}" Width="150"/>
-                        <DataGridTextColumn Header="Staging Tbl" Binding="{Binding SilverSqlStagingTable}" Width="150"/>
-                        <DataGridTextColumn Header="SilverSQL Tbl" Binding="{Binding SilverSqlDboTable}" Width="140"/>
-                        <DataGridTextColumn Header="SilverSQL Proc" Binding="{Binding SilverSqlProc}" Width="175"/>
+                        <DataGridTextColumn Header="Load Proc" Binding="{Binding LoadProc}" Width="180"/>
+                        <DataGridTextColumn Header="GetChanges Proc" Binding="{Binding GetChangesProc}" Width="150"/>
+                        <DataGridTextColumn Header="Warehouse Tbl" Binding="{Binding WarehouseTable}" Width="140"/>
+                        <DataGridTextColumn Header="WH Merge Proc" Binding="{Binding WarehouseMergeProc}" Width="175"/>
                     </DataGrid.Columns>
                 </DataGrid>
             </DockPanel>
         </Grid>
     </DockPanel>
+
+    <!-- Busy overlay: covers the window (and blocks input) while a slow op runs, e.g. Generate's introspection. -->
+    <Grid x:Name="BusyOverlay" Visibility="Collapsed" Background="#80000000">
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+            <ProgressBar IsIndeterminate="True" Width="260" Height="18"/>
+            <TextBlock x:Name="BusyText" Text="Working…" Foreground="White" FontWeight="Bold"
+                       HorizontalAlignment="Center" Margin="0,10,0,0"/>
+        </StackPanel>
+    </Grid>
+    </Grid>
 </Window>

@@ -7,25 +7,26 @@ using Microsoft.Extensions.Configuration;
 namespace PipelineManager.Configuration;
 
 /// <summary>
-/// Connection configuration for PipelineManager. Holds two connection strings -- VVG_Silver (control
-/// tables + on-prem procs) and VVG_SilverSQL (Fabric SQL Database). Both load from appsettings.json with
-/// a per-user override file layered on top, so they can be set from the Settings window.
+/// Connection configuration for PipelineManager. Holds two connection strings -- VVG_Bronze (control
+/// tables + bronze data/procs, on-prem) and Bronze_WarehouseConnection (the Fabric Warehouse: staging/dbo
+/// tables + merge proc). Both load from appsettings.json with a per-user override file layered on top, so
+/// they can be set from the Settings window.
 /// </summary>
 public sealed class AppSettings
 {
-    private const string SilverName = "VVG_Silver";
-    private const string SilverSqlName = "VVG_SilverSQL";
+    private const string BronzeName = "VVG_Bronze";
+    private const string WarehouseName = "Bronze_WarehouseConnection";
 
     public static AppSettings Current { get; private set; } = new AppSettings();
 
-    /// <summary>VVG_Silver (on-prem / Azure SQL MI) -- the control tables and the on-prem procs.</summary>
+    /// <summary>VVG_Bronze (on-prem / Azure SQL MI) -- the control tables and the bronze data/procs.</summary>
     public string ConnectionString { get; private set; } = "";
 
-    /// <summary>VVG_SilverSQL (Fabric SQL Database) -- the staging/dbo tables and the merge proc.</summary>
-    public string SilverSqlConnectionString { get; private set; } = "";
+    /// <summary>Bronze_WarehouseConnection (Fabric Warehouse) -- the staging/dbo tables and the merge proc.</summary>
+    public string WarehouseConnectionString { get; private set; } = "";
 
     public bool HasConnection => !string.IsNullOrWhiteSpace(ConnectionString);
-    public bool HasSilverSqlConnection => !string.IsNullOrWhiteSpace(SilverSqlConnectionString);
+    public bool HasWarehouseConnection => !string.IsNullOrWhiteSpace(WarehouseConnectionString);
 
     /// <summary>Per-user override: %LOCALAPPDATA%\PipelineManager\appsettings.user.json.</summary>
     public static string UserSettingsPath { get; } = Path.Combine(
@@ -43,13 +44,13 @@ public sealed class AppSettings
 
         Current = new AppSettings
         {
-            ConnectionString = configuration.GetConnectionString(SilverName) ?? "",
-            SilverSqlConnectionString = configuration.GetConnectionString(SilverSqlName) ?? ""
+            ConnectionString = configuration.GetConnectionString(BronzeName) ?? "",
+            WarehouseConnectionString = configuration.GetConnectionString(WarehouseName) ?? ""
         };
     }
 
     /// <summary>Persists both connection strings to the per-user override file, then reloads Current.</summary>
-    public static void SaveConnectionStrings(string silver, string silverSql)
+    public static void SaveConnectionStrings(string bronze, string warehouse)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(UserSettingsPath)!);
 
@@ -57,8 +58,8 @@ public sealed class AppSettings
         {
             ["ConnectionStrings"] = new JsonObject
             {
-                [SilverName] = silver ?? "",
-                [SilverSqlName] = silverSql ?? ""
+                [BronzeName] = bronze ?? "",
+                [WarehouseName] = warehouse ?? ""
             }
         };
 

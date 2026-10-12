@@ -13,15 +13,15 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
-        SilverTextBox.Text = AppSettings.Current.ConnectionString;
-        SilverSqlTextBox.Text = AppSettings.Current.SilverSqlConnectionString;
+        BronzeTextBox.Text = AppSettings.Current.ConnectionString;
+        WarehouseTextBox.Text = AppSettings.Current.WarehouseConnectionString;
     }
 
-    private async void TestSilver_Click(object sender, RoutedEventArgs e) =>
-        await TestAsync(SilverTextBox.Text, SilverStatus);
+    private async void TestBronze_Click(object sender, RoutedEventArgs e) =>
+        await TestAsync(BronzeTextBox.Text, BronzeStatus);
 
-    private async void TestSilverSql_Click(object sender, RoutedEventArgs e) =>
-        await TestAsync(SilverSqlTextBox.Text, SilverSqlStatus);
+    private async void TestWarehouse_Click(object sender, RoutedEventArgs e) =>
+        await TestAsync(WarehouseTextBox.Text, WarehouseStatus);
 
     private static async Task TestAsync(string connectionString, TextBlock status)
     {
@@ -42,7 +42,7 @@ public partial class SettingsWindow : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        AppSettings.SaveConnectionStrings(SilverTextBox.Text.Trim(), SilverSqlTextBox.Text.Trim());
+        AppSettings.SaveConnectionStrings(BronzeTextBox.Text.Trim(), WarehouseTextBox.Text.Trim());
         DialogResult = true;
         Close();
     }

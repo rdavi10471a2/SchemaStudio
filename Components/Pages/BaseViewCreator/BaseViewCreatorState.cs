@@ -35,7 +35,7 @@ public sealed class BaseViewCreatorState
     public string MergeCountryDb { get; set; } = "";
     public string MergeSourceDb { get; set; } = "";
     public string MergeSourceSchema { get; set; } = "dbo";
-    public string MergeDestinationDb { get; set; } = "VVG_Silver";
+    public string MergeDestinationDb { get; set; } = "VVG_Bronze";
     public string MergeDestinationSchema { get; set; } = "dbo";
     public string MergeDestinationTable { get; set; } = "";
     public string MergeDateFilterColumn { get; set; } = "";
@@ -44,6 +44,8 @@ public sealed class BaseViewCreatorState
     public bool UseRowVersionColumn { get; set; } = true;
     public string GeneratedBatchMergeSql { get; set; } = "";
     public string BatchMergeUnavailableReason { get; set; } = "";
+    public string GeneratedGetChangesSql { get; set; } = "";
+    public string GetChangesUnavailableReason { get; set; } = "";
     // Error surfaced when the VVG_Silver control table (ReplicatedExcedeSources) fails to load.
     public string ReplicatedSourcesError { get; set; } = "";
     public string ActiveWorkspaceTab { get; set; } = "tree";
@@ -79,6 +81,19 @@ public sealed class BaseViewCreatorState
     // the expression, output type and length -- or add manual keys -- in the surrogate-key dialog.
     public List<SurrogateKeyDefinition> SurrogateKeys = new();
     public bool SurrogateKeyDialogOpen;
+
+    // --- Schema Studio save: the raw base-object header the operator enters before persisting the object
+    // and its projection columns to Schema Studio. No deployed view is required. ---
+    public bool SchemaStudioSaving { get; set; }
+    public int SsExistingSchemaObjectId { get; set; }
+    public string SsBusinessName { get; set; } = "";
+    public string SsDomain { get; set; } = "";
+    public string SsBusinessDescription { get; set; } = "";
+    public string SsDeveloperNotes { get; set; } = "";
+    public List<string> SsDomainOptions { get; set; } = new();
+    // Whether the saved Schema Studio object is a base object (claims this source table). Defaults to true
+    // for Base View Creator; kept as a flag so non-base items (derived/composed views) can save later.
+    public bool SsIsBaseObject { get; set; } = true;
 }
 
 /// <summary>Origin of a surrogate key candidate.</summary>

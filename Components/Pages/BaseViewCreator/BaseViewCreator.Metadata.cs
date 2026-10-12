@@ -95,32 +95,10 @@ public partial class BaseViewCreator
 
     private string BuildMetadataPlaceholder(string prefix, string projection, string outputColumnName, string businessName = "", string businessDescription = "", bool disableInheritance = false)
     {
-        businessName = string.IsNullOrWhiteSpace(businessName) ? "--Not Specified--" : businessName;
-        businessDescription = string.IsNullOrWhiteSpace(businessDescription) ? "--Not Specified--" : businessDescription;
-
-        var parts = new List<string>();
-
-        if (!string.IsNullOrWhiteSpace(businessName))
-        {
-            parts.Add($"@BusinessName: {businessName}");
-        }
-
-        if (!string.IsNullOrWhiteSpace(businessDescription))
-        {
-            parts.Add($"@BusinessDescription: {WrapText(businessDescription, MetadataDescriptionWrapWidth)}");
-        }
-
-        if (disableInheritance)
-        {
-            parts.Add("@DisableInheritance: True");
-        }
-
-        if (parts.Count == 0)
-        {
-            return string.Empty;
-        }
-
-        return BuildMultilineMetadataPlaceholder(prefix, projection, parts);
+        // The generated view no longer carries @Business* metadata comments at all. Column business metadata
+        // -- including the conformed SourceDB / TableName defaults -- now lives in the Schema Studio
+        // object-column records (populated from the Excede dictionary catalog on save), not in the view SQL.
+        return string.Empty;
     }
 
     private static string BuildMultilineMetadataPlaceholder(string prefix, string projection, IReadOnlyList<string> parts)

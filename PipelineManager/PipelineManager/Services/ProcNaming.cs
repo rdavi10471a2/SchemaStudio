@@ -3,9 +3,10 @@ using System.Text;
 namespace PipelineManager.Services;
 
 /// <summary>
-/// Derives the Silver ingestion proc names from a table name, matching the generator's convention
-/// (BaseViewCreator): dbo.MergeExcede&lt;T&gt;, dbo.Get_&lt;T&gt;, staging.Merge_&lt;T&gt;, where T is the
-/// table name sanitized to letters/digits/underscore (any other character becomes '_').
+/// Derives the object names from a table name, matching the generator's convention (BaseViewCreator): the
+/// on-prem bronze procs (&lt;t&gt;_Load, &lt;t&gt;_GetChanges) and the Fabric Warehouse staging/dbo tables +
+/// staging merge proc. T is the table name sanitized to letters/digits/underscore (any other character
+/// becomes '_').
 /// </summary>
 public static class ProcNaming
 {
@@ -25,13 +26,17 @@ public static class ProcNaming
         return builder.ToString();
     }
 
-    public static string MergeExcedeProc(string table) => $"dbo.MergeExcede{SanitizeToken(table)}";
+    // The on-prem bronze database the Load/GetChanges procs live in. Fully-qualify them so the pipeline resolves
+    // them no matter what the on-prem connection's default database is (it may still default to VVG_Silver).
+    private const string BronzeDatabase = "VVG_Bronze";
 
-    public static string GetProc(string table) => $"dbo.Get_{SanitizeToken(table)}";
+    // On-prem bronze procs -- table name first so objects group by table in object explorer.
+    public static string LoadProc(string table) => $"{BronzeDatabase}.dbo.{SanitizeToken(table)}_Load";
 
-    public static string SilverSqlMergeProc(string table) => $"staging.Merge_{SanitizeToken(table)}";
+    public static string GetChangesProc(string table) => $"{BronzeDatabase}.dbo.{SanitizeToken(table)}_GetChanges";
 
-    public static string SilverSqlStagingTable(string table) => $"staging.{SanitizeToken(table)}";
+    // Fabric Warehouse objects. The merge proc lives in the staging schema alongside the staging table.
+    public static string WarehouseMergeProc(string table) => $"staging.{SanitizeToken(table)}_Merge";
 
-    public static string SilverSqlDboTable(string table) => $"dbo.{SanitizeToken(table)}";
+    public static string WarehouseTable(string table) => $"dbo.{SanitizeToken(table)}";
 }
