@@ -102,6 +102,10 @@ public sealed class ExcedeDictionaryRepository
         dt.Columns.Add("Ordinal", typeof(int));
         dt.Columns.Add("BusinessName", typeof(string));
         dt.Columns.Add("Description", typeof(string));
+        dt.Columns.Add("IsSensitive", typeof(bool));
+        dt.Columns.Add("IsFlag", typeof(bool));
+        dt.Columns.Add("IsTernary", typeof(bool));
+        dt.Columns.Add("FlagDecode", typeof(string));
 
         foreach (var c in columns)
         {
@@ -110,7 +114,11 @@ public sealed class ExcedeDictionaryRepository
                 Cell(c.ColumnName, 128),
                 c.Ordinal,
                 Cell(c.BusinessName, 200),
-                Cell(c.Description, 4000));
+                Cell(c.Description, 4000),
+                c.IsSensitive,
+                c.IsFlag,
+                c.IsTernary,
+                Cell(c.FlagDecode, 500));
         }
 
         return dt;

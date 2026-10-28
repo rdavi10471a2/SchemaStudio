@@ -2,6 +2,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,18 +17,38 @@ namespace PipelineManager;
 public partial class MainWindow : Window
 {
     public ObservableCollection<Pipeline> Pipelines { get; } = new();
-    public ObservableCollection<PipelineTable> Tables { get; } = new();
+    public ObservableCollection<PipelineTableFsql> TablesFsql { get; } = new();
 
-    private readonly ICollectionView _tablesView;
+    private readonly ICollectionView _tablesFsqlView;
     private PipelineRepository? _repo;
+
+    private GridLength _navWidth = new(340);
+    // Guards the two-way "only one selection drives the flow strip" sync between the pipeline-table grid and the
+    // Excede dropdown, so clearing one doesn't re-trigger the other's handler.
+    private bool _syncingSelection;
+
+    // Serializes flow-strip loads: only one ShowTableAsync runs at a time, and a rapid follow-up selection is held as
+    // the single "pending" request and run next. Stops overlapping loads from interleaving their shared state (column
+    // grid + existence badges) so the strip always settles on the current selection.
+    private bool _tableLoadBusy;
+    private bool _hasPendingLoad;
+    private string? _pendingLoadTable;
+
+    // Serializes full reloads (pipelines + tables + Excede list). Overlapping reloads would each Clear() then re-add,
+    // duplicating every row -- the cause of a single DB pipeline appearing 2x in the list.
+    private bool _loadingAll;
+    private bool _reloadRequested;
+
+    /// <summary>Excede source database, reached by three-part name over the same (bronze) connection.</summary>
+    private const string ExcedeDatabaseName = "ExcedeSchema";
 
     public MainWindow()
     {
         InitializeComponent();
         StampBuildInTitle();
         DataContext = this;
-        _tablesView = CollectionViewSource.GetDefaultView(Tables);
-        _tablesView.Filter = FilterBySelectedPipeline;
+        _tablesFsqlView = CollectionViewSource.GetDefaultView(TablesFsql);
+        _tablesFsqlView.Filter = FilterBySelectedPipelineFsql;
         Loaded += async (_, _) => await InitializeAsync();
     }
 
@@ -53,9 +74,9 @@ public partial class MainWindow : Window
     private Pipeline? SelectedPipeline => PipelineList.SelectedItem as Pipeline;
 
     /// <summary>The detail grid only shows the tables of the pipeline selected on the left.</summary>
-    private bool FilterBySelectedPipeline(object obj)
+    private bool FilterBySelectedPipelineFsql(object obj)
     {
-        if (obj is not PipelineTable table)
+        if (obj is not PipelineTableFsql table)
         {
             return true;
         }
@@ -86,10 +107,54 @@ public partial class MainWindow : Window
         }
 
         _repo = new PipelineRepository(AppSettings.Current.ConnectionString);
+        FlowControl.Initialize(
+            AppSettings.Current.ConnectionString,
+            ExcedeDatabaseName,
+            AppSettings.Current.FabricSqlDbConnectionString,
+            AppSettings.Current.GoldWarehouseConnectionString,
+            AppSettings.Current.SchemaStudioConnectionString);
         return true;
     }
 
+    // Pipeline CRUD targets the Fabric SQL DB control tables (_Pipeline_FSQL / _PipelineTable_FSQL).
+    private Task SaveCurrentPipelineAsync(Pipeline pipeline) => _repo!.SavePipelineFsqlAsync(pipeline);
+
+    private Task DeleteCurrentPipelineAsync(int pipelineId) => _repo!.DeletePipelineFsqlAsync(pipelineId);
+
+    private Task<int> CurrentTableCountAsync(string pipelineName) => _repo!.GetTableCountForPipelineFsqlAsync(pipelineName);
+
     private async Task LoadAllAsync()
+    {
+        if (_repo is null)
+        {
+            return;
+        }
+
+        // Serialize reloads: if one is already running, just ask it to run once more when it finishes. Two interleaving
+        // reloads would each Clear() then re-add, leaving every row twice (e.g. one DB pipeline showing up 2x).
+        if (_loadingAll)
+        {
+            _reloadRequested = true;
+            return;
+        }
+
+        _loadingAll = true;
+        try
+        {
+            do
+            {
+                _reloadRequested = false;
+                await LoadAllCoreAsync();
+            }
+            while (_reloadRequested);
+        }
+        finally
+        {
+            _loadingAll = false;
+        }
+    }
+
+    private async Task LoadAllCoreAsync()
     {
         if (_repo is null)
         {
@@ -99,27 +164,31 @@ public partial class MainWindow : Window
         try
         {
             StatusText.Text = "Loading...";
+
             Pipelines.Clear();
-            foreach (var pipeline in await _repo.GetPipelinesAsync())
+            foreach (var pipeline in await _repo.GetPipelinesFsqlAsync())
             {
                 Pipelines.Add(pipeline);
             }
 
-            Tables.Clear();
-            foreach (var table in await _repo.GetTablesAsync())
+            TablesFsql.Clear();
+            foreach (var table in await _repo.GetTablesFsqlAsync())
             {
-                Tables.Add(table);
+                TablesFsql.Add(table);
             }
 
-            AddTableCombo.ItemsSource = await _repo.GetBronzeTableNamesAsync();
+            var bronzeSet = new HashSet<string>(await _repo.GetBronzeTableNamesAsync(), StringComparer.OrdinalIgnoreCase);
+            ExcedeTableCombo.ItemsSource = (await _repo.GetExcedeTableNamesAsync(ExcedeDatabaseName))
+                .Select(n => new ExcedeTablePick(n, bronzeSet.Contains(n)))
+                .ToList();
 
             if (PipelineList.SelectedItem is null && Pipelines.Count > 0)
             {
                 PipelineList.SelectedIndex = 0;
             }
 
-            _tablesView.Refresh();
-            StatusText.Text = $"Loaded {Pipelines.Count} pipeline(s), {Tables.Count} table(s).";
+            _tablesFsqlView.Refresh();
+            StatusText.Text = $"Loaded {Pipelines.Count} pipeline(s), {TablesFsql.Count} table(s).";
         }
         catch (Exception ex)
         {
@@ -128,6 +197,106 @@ public partial class MainWindow : Window
     }
 
     private void OpenSettings() => new SettingsWindow { Owner = this }.ShowDialog();
+
+    // The single entry point every selection change uses to drive the flow strip. One load runs at a time; a request
+    // that arrives while a load is in flight is kept as the latest-pending one and run when the current finishes, so
+    // quick back-to-back selections can't overlap and the strip always ends on the most recent selection.
+    private async Task LoadFlowTableAsync(string? tableName)
+    {
+        if (_tableLoadBusy)
+        {
+            _pendingLoadTable = tableName;
+            _hasPendingLoad = true;
+            return;
+        }
+
+        _tableLoadBusy = true;
+        try
+        {
+            await FlowControl.ShowTableAsync(tableName);
+            while (_hasPendingLoad)
+            {
+                _hasPendingLoad = false;
+                await FlowControl.ShowTableAsync(_pendingLoadTable);
+            }
+        }
+        finally
+        {
+            _tableLoadBusy = false;
+        }
+    }
+
+    // The work-area dropdown picks ANY Excede source table to define/generate -- it drives the one flow strip just like
+    // selecting a pipeline table does. Selecting here clears the pipeline-table selection so only one is active.
+    // The Excede dropdown loads a table only when a choice is COMMITTED -- picking from the list (DropDownClosed) or
+    // pressing Enter -- NOT on every type-ahead keystroke, which would introspect a half-typed table each time.
+    private void ExcedeTableCombo_DropDownClosed(object sender, EventArgs e) => CommitExcedeSelection();
+
+    private void ExcedeTableCombo_KeyUp(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Enter)
+        {
+            CommitExcedeSelection();
+        }
+    }
+
+    private async void CommitExcedeSelection()
+    {
+        if (_syncingSelection || ExcedeTableCombo.SelectedItem is not ExcedeTablePick pick)
+        {
+            return;
+        }
+
+        _syncingSelection = true;
+        TablesGridFsql.SelectedItem = null;
+        _syncingSelection = false;
+
+        UpdateAddButtonState();
+        ObjectNamesBox.Text = BuildObjectNamesDetail(pick.TableName);
+        TableInPipelinesText.Text = BuildInPipelinesText(pick.TableName);
+        await LoadFlowTableAsync(pick.TableName);
+    }
+
+    private async void RefreshExcede_Click(object sender, RoutedEventArgs e)
+    {
+        if (!EnsureRepo())
+        {
+            return;
+        }
+
+        try
+        {
+            var bronzeSet = new HashSet<string>(await _repo!.GetBronzeTableNamesAsync(), StringComparer.OrdinalIgnoreCase);
+            ExcedeTableCombo.ItemsSource = (await _repo.GetExcedeTableNamesAsync(ExcedeDatabaseName))
+                .Select(n => new ExcedeTablePick(n, bronzeSet.Contains(n)))
+                .ToList();
+            StatusText.Text = "Excede table list refreshed.";
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = "Excede refresh failed: " + ex.Message;
+        }
+    }
+
+    // Collapse/expand the left pipelines pane, giving the flow strip the full width when hidden.
+    private void ToggleNav_Click(object sender, RoutedEventArgs e)
+    {
+        if (NavColumn.Width.Value <= 0)
+        {
+            NavColumn.MinWidth = 260;
+            NavColumn.Width = _navWidth.Value > 0 ? _navWidth : new GridLength(340);
+            NavSplitter.Visibility = Visibility.Visible;
+            ToggleNavButton.Content = "«";   // «
+        }
+        else
+        {
+            _navWidth = NavColumn.Width;
+            NavColumn.MinWidth = 0;
+            NavColumn.Width = new GridLength(0);
+            NavSplitter.Visibility = Visibility.Collapsed;
+            ToggleNavButton.Content = "»";   // »
+        }
+    }
 
     private async void Settings_Click(object sender, RoutedEventArgs e)
     {
@@ -141,7 +310,12 @@ public partial class MainWindow : Window
     private void PipelineList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         SelectedPipelineText.Text = SelectedPipeline?.PipelineName ?? "(none)";
-        _tablesView.Refresh();
+        _tablesFsqlView.Refresh();
+        // Changing pipeline clears the table selection; blank the flow pane + detail until a table is picked.
+        _ = LoadFlowTableAsync(null);
+        ObjectNamesBox.Text = "";
+        TableInPipelinesText.Text = "";
+        UpdateAddButtonState();
     }
 
     // ---- Pipelines (master) ----
@@ -176,7 +350,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await _repo!.SavePipelineAsync(pipeline);
+            await SaveCurrentPipelineAsync(pipeline);
             // Add the saved row (now carrying its new PipelineId) directly -- no full reload, so it
             // appears exactly once and the tables grid isn't disturbed.
             Pipelines.Add(pipeline);
@@ -210,7 +384,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await _repo!.SavePipelineAsync(pipeline);
+            await SaveCurrentPipelineAsync(pipeline);
             // pipeline is already the item in the list and was mutated in place (INotifyPropertyChanged),
             // so just nudge the view for the new name/sort and the header label -- no reload, no duplicate.
             PipelineList.Items.Refresh();
@@ -235,7 +409,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var count = pipeline.PipelineId != 0 ? await _repo!.GetTableCountForPipelineAsync(pipeline.PipelineName) : 0;
+        var count = pipeline.PipelineId != 0 ? await CurrentTableCountAsync(pipeline.PipelineName) : 0;
         var message = count > 0
             ? $"Delete pipeline \"{pipeline.PipelineName}\"? It has {count} table(s), which will keep the name but lose their pipeline."
             : $"Delete pipeline \"{pipeline.PipelineName}\"?";
@@ -248,7 +422,7 @@ public partial class MainWindow : Window
         {
             if (pipeline.PipelineId != 0)
             {
-                await _repo!.DeletePipelineAsync(pipeline.PipelineId);
+                await DeleteCurrentPipelineAsync(pipeline.PipelineId);
             }
 
             Pipelines.Remove(pipeline);
@@ -259,71 +433,143 @@ public partial class MainWindow : Window
         }
     }
 
-    // ---- Tables (detail) ----
+    // ---- Fabric SQL DB tables (detail) ----
 
-    private async void SaveTables_Click(object sender, RoutedEventArgs e)
-    {
-        if (!EnsureRepo())
-        {
-            return;
-        }
-
-        try
-        {
-            StatusText.Text = "Saving tables...";
-            foreach (var table in Tables)
-            {
-                await _repo!.SaveTableAsync(table);
-            }
-
-            StatusText.Text = $"Saved {Tables.Count} table(s).";
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = "Save tables failed: " + ex.Message;
-        }
-    }
-
-    private void AddTable_Click(object sender, RoutedEventArgs e)
+    // "Add to pipeline": puts the table selected in the Excede dropdown into the selected pipeline's run list (a
+    // membership row). Defining a table (dropdown + Generate/Apply) and adding it to a pipeline are now two explicit
+    // steps -- this button is the second one.
+    private void AddToPipeline_Click(object sender, RoutedEventArgs e)
     {
         if (SelectedPipeline is not Pipeline pipeline)
         {
             StatusText.Text = "Select a pipeline first.";
             return;
         }
+        if (ExcedeTableCombo.SelectedItem is not ExcedeTablePick pick)
+        {
+            StatusText.Text = "Pick an Excede table first.";
+            return;
+        }
 
-        var name = (AddTableCombo.Text ?? "").Trim();
+        var row = AddTableRow(pipeline, pick.TableName);
+        if (row is not null)
+        {
+            _syncingSelection = true;
+            ExcedeTableCombo.SelectedItem = null;
+            _syncingSelection = false;
+            TablesGridFsql.SelectedItem = row;
+            TablesGridFsql.ScrollIntoView(row);
+            StatusText.Text = $"Added {pick.TableName} to {pipeline.PipelineName} — click Save to persist.";
+        }
+        UpdateAddButtonState();
+    }
+
+    // Enables "Add to pipeline" only when a dropdown table + a pipeline are selected and that table isn't a member yet.
+    // The tooltip always explains the current state -- including WHY it's disabled -- so a selected pipeline table (now
+    // mirrored into the dropdown) reads as "already in <pipeline>" instead of looking inexplicably dead.
+    private void UpdateAddButtonState()
+    {
+        var pick = ExcedeTableCombo.SelectedItem as ExcedeTablePick;
+        var pipeline = SelectedPipeline;
+        var alreadyMember = pick is not null && pipeline is not null &&
+            TablesFsql.Any(t => t.PipelineName == pipeline.PipelineName &&
+                                string.Equals(t.BronzeTableName, pick.TableName, StringComparison.OrdinalIgnoreCase));
+
+        AddToPipelineButton.IsEnabled = pick is not null && pipeline is not null && !alreadyMember;
+        AddToPipelineButton.ToolTip =
+            pick is null ? "Pick an Excede table first."
+            : pipeline is null ? "Select a pipeline first."
+            : alreadyMember ? $"{pick.TableName} is already in {pipeline.PipelineName}."
+            : $"Add {pick.TableName} to {pipeline.PipelineName}'s run list.";
+    }
+
+    // Points the Excede dropdown at a table by name (or clears it). Used to mirror the pipeline-table grid selection
+    // into the dropdown so the top row always reflects the table on screen. Caller sets _syncingSelection to stop the
+    // dropdown's own SelectionChanged from clearing the grid back.
+    private void SetDropdownToTable(string? tableName)
+    {
+        if (string.IsNullOrEmpty(tableName))
+        {
+            ExcedeTableCombo.SelectedItem = null;
+            return;
+        }
+
+        var picks = ExcedeTableCombo.ItemsSource as IEnumerable<ExcedeTablePick>;
+        ExcedeTableCombo.SelectedItem = picks?.FirstOrDefault(p =>
+            string.Equals(p.TableName, tableName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Adds a bronze table to the pipeline as a control-table row (object names derived by ProcNaming), or
+    /// returns the existing row if it is already a member. Does not persist -- Save writes the rows.</summary>
+    private PipelineTableFsql? AddTableRow(Pipeline pipeline, string name)
+    {
+        name = name.Trim();
         if (name.Length == 0)
         {
-            return;
+            return null;
         }
 
-        if (Tables.Any(t => t.PipelineName == pipeline.PipelineName &&
-                            string.Equals(t.BronzeTableName, name, StringComparison.OrdinalIgnoreCase)))
+        var existing = TablesFsql.FirstOrDefault(t => t.PipelineName == pipeline.PipelineName &&
+            string.Equals(t.BronzeTableName, name, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
         {
-            StatusText.Text = $"\"{name}\" is already in {pipeline.PipelineName}.";
-            return;
+            return existing;
         }
 
-        var seq = Tables.Where(t => t.PipelineName == pipeline.PipelineName)
+        var seq = TablesFsql.Where(t => t.PipelineName == pipeline.PipelineName)
             .Select(t => t.GroupSeq).DefaultIfEmpty(0).Max() + 10;
-        Tables.Add(new PipelineTable
+        var row = new PipelineTableFsql
         {
             PipelineName = pipeline.PipelineName,
+            PipelineId = pipeline.PipelineId,
             BronzeTableName = name,
             GroupSeq = seq,
             Enabled = true,
-            LoadProc = ProcNaming.LoadProc(name),
-            GetChangesProc = ProcNaming.GetChangesProc(name),
-            WarehouseTable = ProcNaming.WarehouseTable(name),
-            WarehouseMergeProc = ProcNaming.WarehouseMergeProc(name)
-        });
-        _tablesView.Refresh();
+            Dms02LoadProc = ProcNaming.LoadProc(name),
+            Dms02GetChangesProc = ProcNaming.GetChangesProc(name),
+            SqlStagingTable = ProcNaming.FabricStagingTable(name),
+            SqlBronzeTable = ProcNaming.FabricBronzeTable(name),
+            SqlBronzeMergeProc = ProcNaming.FabricMergeProc(name),
+            SqlSilverMergeProc = ProcNaming.SilverMergeProc(name),
+            SqlSilverGetChangesProc = ProcNaming.SilverGetChangesProc(name),
+            GoldStagingTable = ProcNaming.GoldStagingTable(name),
+            GoldTable = ProcNaming.GoldTable(name),
+            GoldMergeWHProc = ProcNaming.GoldMergeWHProc(name)
+        };
+        TablesFsql.Add(row);
+        _tablesFsqlView.Refresh();
+        return row;
     }
 
-    private async void DeleteTable_Click(object sender, RoutedEventArgs e)
+    // Lists the objects each stage touches for a table, for the "Object names (detail)" expander in the nav pane.
+    private static string BuildObjectNamesDetail(string table)
     {
-        if (TablesGrid.SelectedItem is not PipelineTable table)
+        var sb = new StringBuilder();
+        sb.AppendLine("DMS02 Bronze:");
+        sb.AppendLine("    dbo." + table);
+        sb.AppendLine("    " + ProcNaming.LoadProc(table));
+        sb.AppendLine("    " + ProcNaming.GetChangesProc(table));
+        sb.AppendLine();
+        sb.AppendLine("SQL DB Bronze:");
+        sb.AppendLine("    " + ProcNaming.FabricStagingTable(table));
+        sb.AppendLine("    " + ProcNaming.FabricBronzeTable(table));
+        sb.AppendLine("    " + ProcNaming.FabricMergeProc(table));
+        sb.AppendLine();
+        sb.AppendLine("Silver:");
+        sb.AppendLine("    " + ProcNaming.SilverTable(table));
+        sb.AppendLine("    " + ProcNaming.SilverMergeProc(table));
+        sb.AppendLine("    " + ProcNaming.SilverGetChangesProc(table));
+        sb.AppendLine();
+        sb.AppendLine("Gold Warehouse:");
+        sb.AppendLine("    " + ProcNaming.GoldStagingTable(table));
+        sb.AppendLine("    " + ProcNaming.GoldTable(table));
+        sb.AppendLine("    " + ProcNaming.GoldMergeWHProc(table));
+        return sb.ToString().TrimEnd();
+    }
+
+    private async void DeleteTableFsql_Click(object sender, RoutedEventArgs e)
+    {
+        if (TablesGridFsql.SelectedItem is not PipelineTableFsql table)
         {
             return;
         }
@@ -336,21 +582,15 @@ public partial class MainWindow : Window
 
         if (_repo is not null && table.PipelineTableId != 0)
         {
-            await _repo.DeleteTableAsync(table.PipelineTableId);
+            await _repo.DeleteTableFsqlAsync(table.PipelineTableId);
         }
 
-        Tables.Remove(table);
+        TablesFsql.Remove(table);
+        UpdateAddButtonState();
     }
 
-    /// <summary>Checks the selected table's six objects across both connections and pops the result.</summary>
-    private async void Validate_Click(object sender, RoutedEventArgs e)
+    private async void SaveTablesFsql_Click(object sender, RoutedEventArgs e)
     {
-        if (TablesGrid.SelectedItem is not PipelineTable table)
-        {
-            StatusText.Text = "Select a table to validate.";
-            return;
-        }
-
         if (!EnsureRepo())
         {
             return;
@@ -358,96 +598,55 @@ public partial class MainWindow : Window
 
         try
         {
-            StatusText.Text = $"Validating {table.BronzeTableName}...";
-
-            // Bronze (on-prem): the base table and the on-prem procs.
-            var missing = (await _repo!.GetMissingObjectsAsync(
-                    new[] { "dbo." + table.BronzeTableName, table.LoadProc, table.GetChangesProc }))
-                .Select(n => "Bronze: " + n)
-                .ToList();
-
-            // Warehouse (Fabric): the staging/dbo tables and the merge proc.
-            var checkedWarehouse = AppSettings.Current.HasWarehouseConnection;
-            if (checkedWarehouse)
+            StatusText.Text = "Saving tables...";
+            foreach (var table in TablesFsql)
             {
-                var warehouseRepo = new PipelineRepository(AppSettings.Current.WarehouseConnectionString);
-                missing.AddRange((await warehouseRepo.GetMissingObjectsAsync(
-                        new[] { table.WarehouseTable, table.WarehouseMergeProc }))
-                    .Select(n => "Warehouse: " + n));
+                await _repo!.SaveTableFsqlAsync(table);
             }
 
-            if (missing.Count == 0)
-            {
-                var note = checkedWarehouse
-                    ? "All 6 objects exist."
-                    : "Bronze objects exist.\n\n(Warehouse connection not set — Fabric-side not checked.)";
-                MessageBox.Show($"{table.BronzeTableName}: {note}", "Validation passed",
-                    MessageBoxButton.OK, MessageBoxImage.Information);
-                StatusText.Text = $"{table.BronzeTableName}: OK.";
-            }
-            else
-            {
-                MessageBox.Show($"{table.BronzeTableName} — missing:\n\n• " + string.Join("\n• ", missing),
-                    "Validation — missing objects", MessageBoxButton.OK, MessageBoxImage.Warning);
-                StatusText.Text = $"{table.BronzeTableName}: {missing.Count} object(s) missing.";
-            }
+            StatusText.Text = $"Saved {TablesFsql.Count} table(s).";
         }
         catch (Exception ex)
         {
-            StatusText.Text = "Validate failed: " + ex.Message;
+            StatusText.Text = "Save tables failed: " + ex.Message;
         }
     }
 
-    /// <summary>Introspects the selected bronze table and opens the warehouse script preview + Apply window.</summary>
-    private async void GenerateWarehouse_Click(object sender, RoutedEventArgs e)
+    /// <summary>Selecting a table drives the flow pane: it loads the table's columns and refreshes the medallion
+    /// stages + existence badges for that name. The per-stage object names / SQL are the on-demand "detail".</summary>
+    private async void TablesGridFsql_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (TablesGrid.SelectedItem is not PipelineTable table)
+        if (_syncingSelection)
         {
-            MessageBox.Show("Select a table row in the grid first.", "Generate Ingestion",
-                MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
 
-        if (!EnsureRepo())
-        {
-            MessageBox.Show("No bronze connection is configured — open Settings and set VVG_Bronze.",
-                "Generate Ingestion", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
+        var table = TablesGridFsql.SelectedItem as PipelineTableFsql;
+        // Mirror the grid selection into the dropdown so the top row always shows the table on screen -- no blank/dead
+        // state. "Add to pipeline" then self-disables because that table is already a member (see UpdateAddButtonState),
+        // and picking any other table from the dropdown clears this grid row to switch the strip.
+        _syncingSelection = true;
+        SetDropdownToTable(table?.BronzeTableName);
+        _syncingSelection = false;
 
-        try
-        {
-            BusyText.Text = $"Introspecting {table.BronzeTableName} and generating ingestion objects…";
-            BusyOverlay.Visibility = Visibility.Visible;
-            StatusText.Text = $"Introspecting {table.BronzeTableName}...";
-            var columns = await _repo!.GetBronzeColumnsAsync(table.BronzeTableName);
-            if (columns.Count == 0)
-            {
-                MessageBox.Show($"No columns found for dbo.{table.BronzeTableName} in the bronze database " +
-                    "(check the table exists and that VVG_Bronze points at the right database).",
-                    "Generate Ingestion", MessageBoxButton.OK, MessageBoxImage.Warning);
-                StatusText.Text = "Ready.";
-                return;
-            }
+        UpdateAddButtonState();
+        ObjectNamesBox.Text = table is null ? "" : BuildObjectNamesDetail(table.BronzeTableName);
+        TableInPipelinesText.Text = table is null ? "" : BuildInPipelinesText(table.BronzeTableName);
+        await LoadFlowTableAsync(table?.BronzeTableName);
+    }
 
-            var pk = await _repo.GetBronzePrimaryKeyColumnsAsync(table.BronzeTableName);
-            var script = Services.WarehouseCodeGen.Build(table.BronzeTableName, columns, pk);
-
-            BusyOverlay.Visibility = Visibility.Collapsed;   // hide before the modal preview so it isn't dimmed behind it
-            new WarehouseScriptWindow(table.BronzeTableName, script.Artifacts,
-                AppSettings.Current.WarehouseConnectionString) { Owner = this }.ShowDialog();
-
-            StatusText.Text = $"Generated ingestion objects for {table.BronzeTableName}.";
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = "Generate ingestion failed.";
-            MessageBox.Show("Generate ingestion failed:\n\n" + ex.Message, "Generate Ingestion",
-                MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        finally
-        {
-            BusyOverlay.Visibility = Visibility.Collapsed;
-        }
+    // Other pipelines that also include this table (excluding the selected one, which the header already names).
+    // Empty when the table is only in the current pipeline -- avoids echoing the header.
+    private string BuildInPipelinesText(string tableName)
+    {
+        var current = SelectedPipeline?.PipelineName;
+        var others = TablesFsql
+            .Where(t => string.Equals(t.BronzeTableName, tableName, StringComparison.OrdinalIgnoreCase))
+            .Select(t => t.PipelineName)
+            .Where(n => !string.Equals(n, current, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n)
+            .ToList();
+        return others.Count == 0 ? "" : "Also in: " + string.Join(", ", others);
     }
 }

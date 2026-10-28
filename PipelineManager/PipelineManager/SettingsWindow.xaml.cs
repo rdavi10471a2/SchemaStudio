@@ -14,14 +14,40 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
         BronzeTextBox.Text = AppSettings.Current.ConnectionString;
-        WarehouseTextBox.Text = AppSettings.Current.WarehouseConnectionString;
+        FabricSqlDbTextBox.Text = AppSettings.Current.FabricSqlDbConnectionString;
+        GoldWarehouseTextBox.Text = AppSettings.Current.GoldWarehouseConnectionString;
+        SchemaStudioTextBox.Text = AppSettings.Current.SchemaStudioConnectionString;
+        FabricSqlDbCatalogTextBox.Text = AppSettings.Current.FabricSqlDbCatalog;
+        GoldWarehouseCatalogTextBox.Text = AppSettings.Current.GoldWarehouseCatalog;
+        SqlRepoFolderTextBox.Text = AppSettings.Current.SqlRepoFolder;
+    }
+
+    private void BrowseSqlRepoFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Select the generated-SQL repository folder" };
+        var current = SqlRepoFolderTextBox.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(current) && System.IO.Directory.Exists(current))
+        {
+            dialog.InitialDirectory = current;
+        }
+
+        if (dialog.ShowDialog(this) == true)
+        {
+            SqlRepoFolderTextBox.Text = dialog.FolderName;
+        }
     }
 
     private async void TestBronze_Click(object sender, RoutedEventArgs e) =>
         await TestAsync(BronzeTextBox.Text, BronzeStatus);
 
-    private async void TestWarehouse_Click(object sender, RoutedEventArgs e) =>
-        await TestAsync(WarehouseTextBox.Text, WarehouseStatus);
+    private async void TestFabricSqlDb_Click(object sender, RoutedEventArgs e) =>
+        await TestAsync(FabricSqlDbTextBox.Text, FabricSqlDbStatus);
+
+    private async void TestGoldWarehouse_Click(object sender, RoutedEventArgs e) =>
+        await TestAsync(GoldWarehouseTextBox.Text, GoldWarehouseStatus);
+
+    private async void TestSchemaStudio_Click(object sender, RoutedEventArgs e) =>
+        await TestAsync(SchemaStudioTextBox.Text, SchemaStudioStatus);
 
     private static async Task TestAsync(string connectionString, TextBlock status)
     {
@@ -42,7 +68,14 @@ public partial class SettingsWindow : Window
 
     private void Save_Click(object sender, RoutedEventArgs e)
     {
-        AppSettings.SaveConnectionStrings(BronzeTextBox.Text.Trim(), WarehouseTextBox.Text.Trim());
+        AppSettings.SaveConnectionStrings(
+            BronzeTextBox.Text.Trim(),
+            FabricSqlDbTextBox.Text.Trim(),
+            GoldWarehouseTextBox.Text.Trim(),
+            SchemaStudioTextBox.Text.Trim(),
+            FabricSqlDbCatalogTextBox.Text.Trim(),
+            GoldWarehouseCatalogTextBox.Text.Trim(),
+            SqlRepoFolderTextBox.Text.Trim());
         DialogResult = true;
         Close();
     }
