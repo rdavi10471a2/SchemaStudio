@@ -72,10 +72,13 @@
                     <input value="@SelectedTableName" @oninput="OnTableNameChanged" placeholder="Type table name" disabled="@IsBusy" />
                 </label>
 
-                <label>
-                    @HelpLabel("Output Table Name", "Physical output table used by the Create Table and Merge tabs. *Current policy is that table names should reflect source table names by design.*")
-                    <input value="@TargetTableName" @oninput="OnTargetTableNameChanged" placeholder="@(string.IsNullOrWhiteSpace(TargetViewName) ? "Output table name" : TargetViewName)" disabled />
-                </label>
+                @if (ShowEtlTabs)
+                {
+                    <label>
+                        @HelpLabel("Output Table Name", "Physical output table used by the Create Table and Merge tabs. *Current policy is that table names should reflect source table names by design.*")
+                        <input value="@TargetTableName" @oninput="OnTargetTableNameChanged" placeholder="@(string.IsNullOrWhiteSpace(TargetViewName) ? "Output table name" : TargetViewName)" disabled />
+                    </label>
+                }
             </div>
 
             <div class="bvg-target">
@@ -93,10 +96,13 @@
                         @HelpLabel("View Name", "Generated or overridden base view name. This is the object created by the copied SQL.")
                         <input value="@TargetViewName" @oninput="OnTargetViewNameChanged" />
                     </label>
-                    <label>
-                        @HelpLabel("Physical DB", "Database for the physical table (Create Table) and the merge proc (Batch Merge). Used in their USE statement and as the Apply target. The view itself goes to the Target Database above. Defaults to VVG_Bronze.")
-                        <input @bind="MergeDestinationDb" placeholder="VVG_Bronze" />
-                    </label>
+                    @if (ShowEtlTabs)
+                    {
+                        <label>
+                            @HelpLabel("Physical DB", "Database for the physical table (Create Table) and the merge proc (Batch Merge). Used in their USE statement and as the Apply target. The view itself goes to the Target Database above. Defaults to VVG_Bronze.")
+                            <input @bind="MergeDestinationDb" placeholder="VVG_Bronze" />
+                        </label>
+                    }
                 </div>
                 <div class="bvg-target-actions">
                     <button type="button"
@@ -117,7 +123,10 @@
 
             <div class="bvg-options">
                 <label><input type="checkbox" checked="@IgnoreSelfJoins" @onchange="OnIgnoreSelfJoinsChanged" /> Ignore self joins @HelpIcon("Hides relationships where the source table references itself. The source table FK columns are still available in the Columns tab.")</label>
-                <label><input type="checkbox" checked="@HideSingleMergeTab" @onchange="OnHideSingleMergeTabChanged" /> Hide Single Merge tab @HelpIcon("Hides the Single Merge tab entirely so only the Batch Merge workflow is shown. On by default.")</label>
+                @if (ShowEtlTabs)
+                {
+                    <label><input type="checkbox" checked="@HideSingleMergeTab" @onchange="OnHideSingleMergeTabChanged" /> Hide Single Merge tab @HelpIcon("Hides the Single Merge tab entirely so only the Batch Merge workflow is shown. On by default.")</label>
+                }
                 <label>
                     @HelpLabel("Output shape", "CTE wraps the generated table SQL in a TableName_Source unit and projects the final view from that named source. Standard emits one flat SELECT.")
                     <select value="@OutputShape" @onchange="OnOutputShapeChanged">
@@ -139,11 +148,16 @@
             <header class="bvg-tabs" role="tablist" aria-label="Base view generator workspace">
                 <button type="button" class="@TabClass("tree")" @onclick='() => SetWorkspaceTab("tree")'>Select Projection</button>
                 <button type="button" class="@TabClass("sql")" @onclick='() => SetWorkspaceTab("sql")'>Generated SQL</button>
-                <button type="button" class="@TabClass("table")" @onclick='() => SetWorkspaceTab("table")'>Create Table</button>
-                <button type="button" class="@TabClass("batch")" @onclick='() => SetWorkspaceTab("batch")'>Batch Merge</button>
-                <button type="button" class="@TabClass("getchanges")" @onclick='() => SetWorkspaceTab("getchanges")'>Get Changes</button>
+                @* ETL artifact tabs (Create Table / Batch Merge / Get Changes / Single Merge) are turned off --
+                   this generation is moving to PipelineManager. Flip ShowEtlTabs to restore them. *@
+                @if (ShowEtlTabs)
+                {
+                    <button type="button" class="@TabClass("table")" @onclick='() => SetWorkspaceTab("table")'>Create Table</button>
+                    <button type="button" class="@TabClass("batch")" @onclick='() => SetWorkspaceTab("batch")'>Batch Merge</button>
+                    <button type="button" class="@TabClass("getchanges")" @onclick='() => SetWorkspaceTab("getchanges")'>Get Changes</button>
+                }
                 <button type="button" class="@TabClass("schemastudio")" @onclick="OpenSchemaStudioTabAsync">Schema Studio</button>
-                @if (!HideSingleMergeTab)
+                @if (ShowEtlTabs && !HideSingleMergeTab)
                 {
                     <button type="button" class="@TabClass("merge")" @onclick='() => SetWorkspaceTab("merge")'>Single Merge</button>
                 }

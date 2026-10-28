@@ -1,0 +1,72 @@
+<UserControl x:Class="PipelineManager.MedallionFlowControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <DockPanel>
+            <!-- Generate toolbar -->
+            <Border DockPanel.Dock="Top" Padding="6" BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Date field:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="DateFieldCombo" Width="150" VerticalAlignment="Center"
+                              SelectionChanged="DateField_SelectionChanged"/>
+                    <TextBlock Text="Lookback:" VerticalAlignment="Center" Margin="12,0,6,0"/>
+                    <ComboBox x:Name="LookbackCombo" Width="150" VerticalAlignment="Center"
+                              DisplayMemberPath="Display" SelectedValuePath="Token"/>
+                    <Button x:Name="GenerateButton" Content="Generate" Margin="12,0,0,0" Padding="14,3"
+                            Click="Generate_Click" IsEnabled="False"
+                            ToolTip="Generate the DMS02 / SQL DB / silver / gold objects for the selected table from your column choices."/>
+                    <Button x:Name="ApplyAllButton" Content="Apply All" Margin="8,0,0,0" Padding="12,3"
+                            Click="ApplyAll_Click" IsEnabled="False"
+                            ToolTip="Deploy ALL generated objects to their databases — runs the DDL; tables are DROPped and recreated (existing data is lost)."/>
+                    <Button x:Name="SaveToRepoButton" Content="Write to Repo" Margin="8,0,0,0" Padding="12,3"
+                            Click="SaveToRepo_Click" IsEnabled="False"
+                            ToolTip="Write this table's generated SQL to the git repo (sql/&lt;table&gt;/&lt;layer&gt;/…) WITHOUT committing — review it first in History ▸ Working changes."/>
+                    <Button x:Name="CommitButton" Content="Commit" Margin="4,0,0,0" Padding="12,3"
+                            Click="Commit_Click" IsEnabled="False"
+                            ToolTip="Write (if needed) and git-commit this table's SQL — one commit per table."/>
+                    <Button x:Name="PushButton" Content="Push to GitHub" Margin="4,0,0,0" Padding="10,3"
+                            Click="Push_Click"
+                            ToolTip="Send your committed changes up to GitHub (git push to origin/main)."/>
+                    <Button x:Name="HistoryButton" Content="History" Margin="4,0,0,0" Padding="10,3"
+                            Click="History_Click"
+                            ToolTip="Browse the repo — commit history and uncommitted (Working changes) diffs, in-app."/>
+                    <TextBlock x:Name="GenerateTargetText" VerticalAlignment="Center"
+                               Margin="12,0,0,0" Foreground="#555555"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Flow strip: the medallion stages left-to-right, each with a live existence badge. -->
+            <Border DockPanel.Dock="Top" Padding="8,6" Background="#FAFAFA"
+                    BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="StageStrip" Orientation="Horizontal" VerticalAlignment="Center"/>
+                </ScrollViewer>
+            </Border>
+
+            <!-- Workflow guide -->
+            <Border DockPanel.Dock="Top" Padding="8,4" Background="#FFFDF5"
+                    BorderBrush="#EEE4C8" BorderThickness="0,0,0,1">
+                <TextBlock Foreground="#6B5E2E" FontSize="11" TextWrapping="Wrap"
+                           Text="Workflow:  pick a table → Generate → review each tab → Apply All (deploy the DDL to the databases)  and/or  Write to Repo → Commit → Push to GitHub.     Per tab: Compare to DB (read-only) · Apply this tab."/>
+            </Border>
+
+            <!-- Status line -->
+            <Border DockPanel.Dock="Bottom" Padding="6,3" Background="#F3F4F6"
+                    BorderBrush="#DDDDDD" BorderThickness="0,1,0,0">
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Text=""/>
+            </Border>
+
+            <!-- Selected stage's generated SQL (inner tabs: table / merge / getchanges), each with Apply + Copy. -->
+            <ContentControl x:Name="StageContent" Margin="0,2,0,0"/>
+        </DockPanel>
+
+        <!-- Busy overlay while Generate introspects the source and reads the relationship store. -->
+        <Grid x:Name="BusyOverlay" Visibility="Collapsed" Background="#80000000">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <ProgressBar IsIndeterminate="True" Width="260" Height="18"/>
+                <TextBlock x:Name="BusyText" Text="Generating…" Foreground="White" FontWeight="Bold"
+                           HorizontalAlignment="Center" Margin="0,10,0,0"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

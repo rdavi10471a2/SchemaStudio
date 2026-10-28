@@ -109,6 +109,11 @@ public partial class BaseViewCreator : ComponentBase
     private string ReplicatedSourcesError { get => State.ReplicatedSourcesError; set => State.ReplicatedSourcesError = value; }
     private string ActiveWorkspaceTab { get => State.ActiveWorkspaceTab; set => State.ActiveWorkspaceTab = value; }
     private bool HideSingleMergeTab { get => State.HideSingleMergeTab; set => State.HideSingleMergeTab = value; }
+
+    // ETL artifact generation (Create Table / Batch Merge / Get Changes / Single Merge) is being handed off
+    // to PipelineManager. The tabs are turned off here; BVC keeps its base-view + Schema Studio responsibility.
+    // Set to true to temporarily restore the ETL tabs.
+    private const bool ShowEtlTabs = false;
     private string ActiveSourceInfoTab { get => State.ActiveSourceInfoTab; set => State.ActiveSourceInfoTab = value; }
     private bool MergeControlsExpanded { get => State.MergeControlsExpanded; set => State.MergeControlsExpanded = value; }
     private bool SourceGroupExpanded { get => State.SourceGroupExpanded; set => State.SourceGroupExpanded = value; }

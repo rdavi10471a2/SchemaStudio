@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -82,6 +83,10 @@ public partial class MainWindow : Window
             var html = await Task.Run(() => ReadDictionaryHtml(path));
             var parsed = await Task.Run(() => ExcedeDictionaryParser.Parse(html));
             Log($"Parsed {parsed.Tables.Count} tables and {parsed.Columns.Count} columns (views skipped).");
+            var sensitiveCount = parsed.Columns.Count(c => c.IsSensitive);
+            var flagCount = parsed.Columns.Count(c => c.IsFlag);
+            var ternaryCount = parsed.Columns.Count(c => c.IsTernary);
+            Log($"Detected {sensitiveCount} sensitive (SPI) and {flagCount} flag column(s) ({ternaryCount} tri-state).");
 
             var repo = new ExcedeDictionaryRepository(connectionString);
 
