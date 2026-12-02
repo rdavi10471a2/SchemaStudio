@@ -1,0 +1,15 @@
+<Window x:Class="PipelineManagerV2.ErrorDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Error" Height="420" Width="680" WindowStartupLocation="CenterOwner">
+    <DockPanel Margin="12">
+        <TextBlock x:Name="MessageText" DockPanel.Dock="Top" TextWrapping="Wrap" FontWeight="Bold" Margin="0,0,0,8"/>
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Content="Copy detail" Click="Copy_Click" Margin="0,0,8,0" Padding="12,4"/>
+            <Button Content="Close" Click="Close_Click" Padding="12,4" IsDefault="True"/>
+        </StackPanel>
+        <TextBox x:Name="DetailText" IsReadOnly="True" FontFamily="Consolas" FontSize="12"
+                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                 TextWrapping="NoWrap" AcceptsReturn="True"/>
+    </DockPanel>
+</Window>

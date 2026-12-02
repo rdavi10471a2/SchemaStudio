@@ -20,6 +20,7 @@ public partial class SettingsWindow : Window
         FabricSqlDbCatalogTextBox.Text = AppSettings.Current.FabricSqlDbCatalog;
         GoldWarehouseCatalogTextBox.Text = AppSettings.Current.GoldWarehouseCatalog;
         SqlRepoFolderTextBox.Text = AppSettings.Current.SqlRepoFolder;
+        ShowStartupChooserCheck.IsChecked = AppSettings.Current.ShowStartupModeChooser;
     }
 
     private void BrowseSqlRepoFolder_Click(object sender, RoutedEventArgs e)
@@ -75,7 +76,8 @@ public partial class SettingsWindow : Window
             SchemaStudioTextBox.Text.Trim(),
             FabricSqlDbCatalogTextBox.Text.Trim(),
             GoldWarehouseCatalogTextBox.Text.Trim(),
-            SqlRepoFolderTextBox.Text.Trim());
+            SqlRepoFolderTextBox.Text.Trim(),
+            ShowStartupChooserCheck.IsChecked == true);
         DialogResult = true;
         Close();
     }

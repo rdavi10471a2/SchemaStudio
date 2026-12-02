@@ -1,0 +1,59 @@
+<UserControl x:Class="PipelineManagerV2.ParentDateEditorControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontSize="13">
+    <Grid>
+        <DockPanel>
+            <TextBlock x:Name="HeaderText" DockPanel.Dock="Top" FontSize="16" FontWeight="Bold" Margin="0,0,0,4"/>
+            <TextBlock DockPanel.Dock="Top" Foreground="#666666" TextWrapping="Wrap" Margin="0,0,0,10"
+                       Text="These are this table's current generation choices — change them and regenerate on Deploy / CI-CD to preview. They're kept in the app as you work and written to the database only when you Publish (or click Save). Navigating away never touches the DB."/>
+            <Border DockPanel.Dock="Bottom" Padding="0,10,0,0">
+                <DockPanel>
+                    <TextBlock x:Name="StatusText" VerticalAlignment="Center" Foreground="#555555"/>
+                    <Button Content="Save" Click="Save_Click" DockPanel.Dock="Right" HorizontalAlignment="Right" Padding="14,5"/>
+                </DockPanel>
+            </Border>
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel MaxWidth="470" HorizontalAlignment="Left">
+                    <TextBlock Text="Date window — this table's own date column drives the load window" FontWeight="Bold" Margin="0,2,0,6"/>
+                    <TextBlock Text="Date field (none = full table, no window)"/>
+                    <ComboBox x:Name="DateFieldCombo" SelectionChanged="Combo_Changed" Margin="0,0,0,8"/>
+                    <TextBlock Text="Lookback"/>
+                    <ComboBox x:Name="LookbackCombo" DisplayMemberPath="Display" SelectedValuePath="Token" SelectionChanged="Combo_Changed" Margin="0,0,0,8"/>
+
+                    <TextBlock Text="Parent-date — for a DATE-LESS child: window via a parent's date column" FontWeight="Bold" Margin="0,10,0,6"/>
+                    <CheckBox x:Name="UseParentDateCheck" Content="Window this table by a parent's date"
+                              Checked="UseParentDate_Changed" Unchecked="UseParentDate_Changed" Margin="0,0,0,4"/>
+                    <TextBlock x:Name="ParentDateHint" Foreground="#6B6B6B" FontStyle="Italic" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                    <TextBlock Text="Parent table"/>
+                    <ComboBox x:Name="ParentTableCombo" IsEditable="True" SelectionChanged="ParentTable_SelectionChanged" Margin="0,0,0,8"/>
+                    <TextBlock Text="Child key column (FK)"/>
+                    <ComboBox x:Name="ChildKeyCombo" SelectionChanged="Combo_Changed" Margin="0,0,0,8"/>
+                    <TextBlock Text="Parent key column (PK)"/>
+                    <ComboBox x:Name="ParentKeyCombo" SelectionChanged="Combo_Changed" Margin="0,0,0,8"/>
+                    <TextBlock Text="Parent window date column"/>
+                    <ComboBox x:Name="ParentWindowDateCombo" SelectionChanged="Combo_Changed" Margin="0,0,0,8"/>
+
+                    <TextBlock Text="Clustering (lakehouse bronze + silver)" FontWeight="Bold" Margin="0,14,0,6"/>
+                    <TextBlock Text="Cluster by (none / pk / period) — opt-in"/>
+                    <ComboBox x:Name="ClusterModeCombo" SelectionChanged="ClusterMode_Changed" Margin="0,0,0,8"/>
+                    <TextBlock Text="Period date column (own, or the parent's for a date-less child)"/>
+                    <ComboBox x:Name="ClusterPeriodDateCombo" SelectionChanged="Combo_Changed" Margin="0,0,0,2"/>
+                    <TextBlock x:Name="ClusterPeriodHint" Foreground="#6B6B6B" FontStyle="Italic" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                    <TextBlock Text="Gold table (Fabric Warehouse)" FontWeight="Bold" Margin="0,14,0,6"/>
+                    <CheckBox x:Name="GoldDropCreateCheck" Content="Rebuild the gold table each deploy (DROP + CREATE)"
+                              Checked="GoldMode_Changed" Unchecked="GoldMode_Changed" Margin="0,0,0,2"/>
+                    <TextBlock Foreground="#6B6B6B" FontStyle="Italic" TextWrapping="Wrap" Margin="0,0,0,8"
+                               Text="Off (default) = create-if-absent: the gold table is kept and its merge preserves accumulated history. On = drop + recreate from silver each deploy — a clean rebuild for bootstrapping. Gold is derived from silver, so the drop is a rebuild (no data loss), but accumulated gold-only history is discarded."/>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+        <Grid x:Name="BusyOverlay" Background="#B0FFFFFF" Visibility="Collapsed">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ProgressBar IsIndeterminate="True" Width="220" Height="6"/>
+                <TextBlock x:Name="BusyText" Text="Loading…" Margin="0,10,0,0" HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

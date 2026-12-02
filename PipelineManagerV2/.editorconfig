@@ -1,0 +1,12 @@
+# Scoped to PipelineManagerV2 only. root = true stops these rules from affecting the parent
+# (web) project and stops inheritance from any editorconfig above this folder.
+root = true
+
+[*.cs]
+# ---- Dead-code detection (compiler / Roslyn analyzers) ----
+# Surfaces at build because PipelineManagerV2.csproj sets <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>.
+# NOTE: these catch PRIVATE unused members only. A public unused method (e.g. an unreferenced public static
+# helper) is NOT flagged -- the analyzer treats public as API surface; whole-program reference analysis finds those.
+dotnet_diagnostic.IDE0051.severity = warning   # Remove unused private members (methods, properties, etc.)
+dotnet_diagnostic.IDE0052.severity = warning   # Remove unread private members (written/assigned but never read)
+dotnet_diagnostic.CA1823.severity  = warning   # Avoid unused private fields

@@ -8,6 +8,8 @@
         <Menu DockPanel.Dock="Top">
             <MenuItem Header="System">
                 <MenuItem Header="Settings" Click="Settings_Click"/>
+                <Separator/>
+                <MenuItem Header="Add Excede to Lakehouse…" Click="AddExcedeToLakehouse_Click"/>
             </MenuItem>
         </Menu>
 

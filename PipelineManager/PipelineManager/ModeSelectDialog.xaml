@@ -1,0 +1,40 @@
+<Window x:Class="PipelineManager.ModeSelectDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="PipelineManager — Choose Mode" Height="320" Width="500"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize" ShowInTaskbar="True">
+    <Grid Background="#F7F8FA">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#1B3A6C" Padding="18,14">
+            <StackPanel>
+                <TextBlock Text="PipelineManager" Foreground="White" FontSize="20" FontWeight="Bold"/>
+                <TextBlock Text="Which target do you want to work with?" Foreground="#CFE0F5" FontSize="13" Margin="0,2,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <StackPanel Grid.Row="1" Margin="24,20,24,8" VerticalAlignment="Center">
+            <Button x:Name="LakehouseButton" Height="58" Click="Lakehouse_Click"
+                    HorizontalContentAlignment="Left" Padding="14,0">
+                <StackPanel>
+                    <TextBlock Text="Lakehouse" FontSize="15" FontWeight="Bold"/>
+                    <TextBlock Text="Spark notebooks → Delta medallion (bronze / silver)" FontSize="11" Foreground="#555555"/>
+                </StackPanel>
+            </Button>
+            <Button x:Name="SqlWarehouseButton" Height="58" Margin="0,12,0,0" Click="SqlWarehouse_Click"
+                    HorizontalContentAlignment="Left" Padding="14,0">
+                <StackPanel>
+                    <TextBlock Text="SQL DB + Warehouse" FontSize="15" FontWeight="Bold"/>
+                    <TextBlock Text="T-SQL medallion → Fabric Warehouse gold" FontSize="11" Foreground="#555555"/>
+                </StackPanel>
+            </Button>
+        </StackPanel>
+
+        <CheckBox Grid.Row="2" x:Name="DontAskCheck" Margin="24,0,24,16" VerticalAlignment="Center"
+                  Content="Don't ask again (change in Settings)"/>
+    </Grid>
+</Window>

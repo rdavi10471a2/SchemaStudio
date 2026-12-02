@@ -26,7 +26,7 @@ public sealed class ExcedeCatalogRepository
     /// <summary><paramref name="FlagDecode"/> is the flag value->label decode ("value=label;...") from the catalog, or
     /// null for a non-flag column. It MUST be a constructor parameter (not an init property): Dapper populates a record
     /// via its constructor by name and ignores extra properties, so an init property would always come back null.</summary>
-    public sealed record ExcedeColumnMetadata(string ColumnName, string? BusinessName, string? Description, string? FlagDecode = null);
+    public sealed record ExcedeColumnMetadata(string ColumnName, string? BusinessName, string? Description, string? FlagDecode = null, bool IsSensitive = false);
 
     /// <summary>
     /// True when the catalog has been deployed/populated (the Excede_Columns table exists). Callers use this
@@ -59,7 +59,7 @@ WHERE TableName = @tableName;
         await using var connection = new SqlConnection(_connectionString);
         var rows = await connection.QueryAsync<ExcedeColumnMetadata>(
             $"""
-SELECT ColumnName, BusinessName, [Description], FlagDecode
+SELECT ColumnName, BusinessName, [Description], FlagDecode, IsSensitive
 FROM {CatalogDatabase}.dbo.Excede_Columns
 WHERE TableName = @tableName
 ORDER BY Ordinal, ColumnName;

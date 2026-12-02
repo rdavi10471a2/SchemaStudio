@@ -40,7 +40,7 @@ public partial class MainWindow : Window
     private bool _reloadRequested;
 
     /// <summary>Excede source database, reached by three-part name over the same (bronze) connection.</summary>
-    private const string ExcedeDatabaseName = "ExcedeSchema";
+    internal const string ExcedeDatabaseName = "ExcedeSchema";
 
     public MainWindow()
     {
@@ -96,6 +96,27 @@ public partial class MainWindow : Window
         {
             await LoadAllAsync();
         }
+    }
+
+    // Launches the Add-Excede-to-Lakehouse window (Spark notebook + DMS02 bronze SQL generation). The lakehouse has no
+    // app connection -- it only needs the bronze (control/Excede) connection + the Schema Studio connection (for the
+    // curated relationships / flag decode that shape the silver keys).
+    private void AddExcedeToLakehouse_Click(object sender, RoutedEventArgs e)
+    {
+        if (!AppSettings.Current.HasConnection)
+        {
+            StatusText.Text = "No connection configured — open Settings.";
+            return;
+        }
+
+        var window = new AddExcedeToLakehouseWindow(
+            AppSettings.Current.ConnectionString,
+            ExcedeDatabaseName,
+            AppSettings.Current.SchemaStudioConnectionString)
+        {
+            Owner = this
+        };
+        window.ShowDialog();
     }
 
     private bool EnsureRepo()

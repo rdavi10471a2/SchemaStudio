@@ -1,0 +1,57 @@
+<UserControl x:Class="PipelineManagerV2.ReleaseEditorControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontSize="13">
+    <Grid>
+        <DockPanel>
+            <TextBlock x:Name="HeaderText" DockPanel.Dock="Top" FontSize="16" FontWeight="Bold" Margin="0,0,0,2"/>
+            <TextBlock DockPanel.Dock="Top" Foreground="#666666" TextWrapping="Wrap" Margin="0,0,0,6"
+                       Text="Promote this table to a stage: pick the target, then run the steps in order. The notebook GUID and warehouse DDL are pushed by the app (the Fabric deployment pipeline carries the item shells, not reliably their contents). The committed git scripts are shown below for reference."/>
+
+            <Border x:Name="Cockpit" DockPanel.Dock="Top" BorderBrush="#D0D0D0" BorderThickness="1" CornerRadius="3"
+                    Padding="10" Margin="0,0,0,8">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="Promote to:" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="StageCombo" MinWidth="150" DisplayMemberPath="StageName"
+                                  SelectionChanged="StageCombo_SelectionChanged"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,2">
+                        <Button Content="1 · Verify stage targets" Click="Verify_Click" Width="210" HorizontalContentAlignment="Left" Padding="8,3"/>
+                        <TextBlock x:Name="Step1Status" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#555555" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,2">
+                        <Button Content="2 · Open Fabric" Click="OpenFabric_Click" Width="210" HorizontalContentAlignment="Left" Padding="8,3"/>
+                        <TextBlock Text="promote the items (notebook, data pipeline, lakehouse + warehouse shells) via the deployment pipeline — external step."
+                                   VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#555555" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,2">
+                        <Button Content="3 · Resolve notebook GUID" Click="ResolveNotebook_Click" Width="210" HorizontalContentAlignment="Left" Padding="8,3"/>
+                        <TextBlock x:Name="Step3Status" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#555555" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,2">
+                        <Button Content="4 · Deploy warehouse DDL" Click="DeployWarehouse_Click" Width="210" HorizontalContentAlignment="Left" Padding="8,3"/>
+                        <TextBlock x:Name="Step4Status" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#555555" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <TextBlock Text="5 · Set the stage workspace's @Stage active value set, run the pipeline, and verify the data landed."
+                               Margin="0,6,0,0" Foreground="#555555" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="CockpitStatus" Margin="0,8,0,0" Foreground="#333333" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+
+            <Border x:Name="StaleBanner" DockPanel.Dock="Top" Background="#FFF4CE" BorderBrush="#E0C86A" BorderThickness="1"
+                    Padding="8,5" Margin="0,0,0,6" Visibility="Collapsed">
+                <TextBlock x:Name="StaleText" TextWrapping="Wrap" Foreground="#6B5900"/>
+            </Border>
+            <TextBlock DockPanel.Dock="Top" Text="Reference — committed scripts (git HEAD):" FontWeight="Bold" Foreground="#666666" Margin="0,0,0,4"/>
+            <TabControl x:Name="Tabs"/>
+        </DockPanel>
+        <Grid x:Name="BusyOverlay" Background="#B0FFFFFF" Visibility="Collapsed">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ProgressBar IsIndeterminate="True" Width="220" Height="6"/>
+                <TextBlock x:Name="BusyText" Text="Loading…" Margin="0,10,0,0" HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

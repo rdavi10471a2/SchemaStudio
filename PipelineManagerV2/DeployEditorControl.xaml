@@ -1,0 +1,29 @@
+<UserControl x:Class="PipelineManagerV2.DeployEditorControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontSize="13">
+    <Grid>
+        <DockPanel>
+            <TextBlock x:Name="HeaderText" DockPanel.Dock="Top" FontSize="16" FontWeight="Bold" Margin="0,0,0,2"/>
+            <TextBlock DockPanel.Dock="Top" Foreground="#666666" TextWrapping="Wrap" Margin="0,0,0,8"
+                       Text="Generate &amp; preview builds every object's code from this table's saved config, shown as read-only tabs (✓ exists in DEV · ✗ missing). &quot;Publish to DEV&quot; is the ONE deploy button — run in full every time: regenerate → show you the diff → deploy the notebook (overwrite) → DROP + CREATE all SQL (DMS02 + warehouse) → commit the code. Lakehouse tables are created when the notebook runs. DEV only — test/prod are promoted by the Fabric deployment pipeline (Release node)."/>
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                <Button x:Name="GenerateButton" Content="Generate &amp; preview" Click="Generate_Click" Padding="12,5" FontWeight="Bold"/>
+                <Button x:Name="WriteToRepoButton" Content="Commit / Push / Deploy" Click="WriteToRepo_Click" Padding="12,5" Margin="8,0,0,0" IsEnabled="False"
+                        ToolTip="One click: regenerate from your current selections → deploy the notebook (overwrite) + DROP+CREATE all SQL (DMS02 + warehouse) → commit + push the generated code to the repo. Always runs in full — DEV is disposable. Test/prod are promoted by the Fabric deployment pipeline."/>
+                <Button x:Name="DeployFromRepoButton" Content="Deploy notebook from repo" Click="DeployFromRepo_Click" Padding="12,5" Margin="8,0,0,0" IsEnabled="False"
+                        ToolTip="Deploys the table's COMMITTED notebook (.ipynb) from the repo to DEV, as-is — no regenerate. For a hand-edited notebook: edit it in VS Code, commit, then deploy it here. Available whenever a source-control repo is configured (locked or not)."/>
+                <Button x:Name="OpenIncognitoButton" Content="Open deployed notebook" Click="OpenIncognito_Click" Padding="12,5" Margin="8,0,0,0"
+                        ToolTip="Open this table's DEPLOYED notebook in a FRESH incognito Chrome window — a clean session shows the real deployed version (no cached editor view). Incognito has no saved sign-in, so you log in there."/>
+            </StackPanel>
+            <TextBlock x:Name="NotebookStatus" DockPanel.Dock="Top" Margin="0,0,0,6" Foreground="#555555" TextWrapping="Wrap"/>
+            <TabControl x:Name="CodeTabs"/>
+        </DockPanel>
+        <Grid x:Name="BusyOverlay" Background="#B0FFFFFF" Visibility="Collapsed">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ProgressBar IsIndeterminate="True" Width="220" Height="6"/>
+                <TextBlock x:Name="BusyText" Text="Loading…" Margin="0,10,0,0" HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

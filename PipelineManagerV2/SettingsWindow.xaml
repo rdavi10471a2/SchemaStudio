@@ -1,0 +1,160 @@
+<Window x:Class="PipelineManagerV2.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Settings" Height="680" Width="980"
+        WindowStartupLocation="CenterOwner" FontSize="14">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Margin" Value="4"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="4"/>
+            <Setter Property="Margin" Value="0,2,0,2"/>
+            <Setter Property="FontFamily" Value="Consolas"/>
+        </Style>
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Margin" Value="0,12,0,2"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#666666"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel Margin="14">
+        <Border DockPanel.Dock="Bottom" Padding="0,10,0,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Save" Click="Save_Click" MinWidth="90"/>
+                <Button Content="Cancel" Click="Cancel_Click" MinWidth="90"/>
+            </StackPanel>
+        </Border>
+
+        <TabControl>
+            <!-- CONNECTIONS -->
+            <TabItem Header="Connections">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,4,12,4">
+                        <TextBlock Text="VVG_Bronze connection (control tables + DMS02 bronze source)" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="BronzeTextBox" TextWrapping="Wrap"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Test" Click="TestBronze_Click"/>
+                            <TextBlock x:Name="BronzeStatus" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        </StackPanel>
+
+                        <TextBlock Text="SchemaStudio connection (Excede dictionary catalog + relationships)" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="SchemaStudioTextBox" TextWrapping="Wrap"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Test" Click="TestSchemaStudio_Click"/>
+                            <TextBlock x:Name="SchemaStudioStatus" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        </StackPanel>
+
+                        <TextBlock Text="Excede source database (introspected for tables/columns/FKs)" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="ExcedeDatabaseTextBox" FontFamily="Segoe UI"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- FABRIC: DEV AUTHORING TARGETS + SIGN-IN -->
+            <TabItem Header="Fabric">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,4,12,4">
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
+                                   Text="DEV authoring targets — the app generates and deploys to DEV. Test/prod are promoted by the Fabric deployment pipeline; their per-stage targets live on the CI-CD tab."/>
+
+                        <TextBlock Text="Gold Warehouse connection (gold Apply target)" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="GoldWarehouseTextBox" TextWrapping="Wrap"/>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Test" Click="TestGoldWarehouse_Click"/>
+                            <TextBlock x:Name="GoldWarehouseStatus" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        </StackPanel>
+
+                        <TextBlock Text="Gold Warehouse name (Initial Catalog — injected into the connection)" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="GoldWarehouseNameTextBox" FontFamily="Segoe UI"/>
+
+                        <TextBlock Text="Lakehouse name (notebook default-lakehouse binding)" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="LakehouseNameTextBox" FontFamily="Segoe UI"/>
+
+                        <TextBlock Text="Lakehouse Id (artifact GUID)" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="LakehouseIdTextBox"/>
+
+                        <TextBlock Text="Fabric workspace Id (holds the generated notebooks — auto check/create + deploy target)" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="FabricWorkspaceTextBox"/>
+
+                        <TextBlock Text="Sign-in — interactive Fabric login (api.fabric.microsoft.com)" Style="{StaticResource Label}" Margin="0,22,0,2"/>
+                        <TextBlock Text="Client Id (public app for interactive sign-in; defaults to the Azure PowerShell first-party app)" Style="{StaticResource Hint}"/>
+                        <TextBox x:Name="FabricClientIdTextBox"/>
+                        <TextBlock Text="Tenant Id (blank = the credential's home tenant)" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+                        <TextBox x:Name="FabricTenantIdTextBox"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- CI-CD: PER-STAGE FABRIC TARGETS (dbo._Stage) -->
+            <TabItem Header="CI-CD (per stage)">
+                <DockPanel Margin="4">
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Margin="0,4,0,8"
+                               Text="Per-stage Fabric targets, stored on dbo._Stage. The promoted pipeline's Lookup joins _Stage on StageCode = @Stage, so every table row carries that stage's ids and the Copy/Script connections resolve them via @item(). Workspace name/id are for reference (the pipeline uses @pipeline().DataFactory for the current workspace); Lakehouse Id, Warehouse Id and Warehouse Endpoint are what the connections use. Requires the _Stage ALTER (WorkspaceName/WorkspaceId/LakehouseId/WarehouseId/WarehouseEndpoint)."/>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                        <Button Content="Fill from name" Click="FillFromName_Click" FontWeight="Bold"/>
+                        <Button Content="Verify names" Click="VerifyNames_Click"/>
+                        <Button Content="Open workspace" Click="OpenWorkspace_Click"/>
+                        <Button Content="Open lakehouse" Click="OpenLakehouse_Click"/>
+                        <Button Content="Open warehouse" Click="OpenWarehouse_Click"/>
+                        <TextBlock Text="type the Workspace name, then &quot;Fill from name&quot; resolves every GUID + endpoint from Fabric. &quot;Verify names&quot; reads the stored GUIDs back to names. Save persists to _Stage." VerticalAlignment="Center" Foreground="#666666" TextWrapping="Wrap" Margin="10,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock x:Name="StageTargetsStatus" DockPanel.Dock="Bottom" Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+                    <DataGrid x:Name="StageTargetsGrid" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                              HeadersVisibility="Column" GridLinesVisibility="All" FontFamily="Consolas" FontSize="12">
+                        <DataGrid.Resources>
+                            <!-- Display cells trimmed with an ellipsis + the FULL value on hover, so every column fits the width
+                                 and no GUID has to be fully visible; click a cell to edit the full value, or drag a column border to widen. -->
+                            <Style x:Key="EllipsisCell" TargetType="TextBlock">
+                                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
+                                <Style.Triggers>
+                                    <Trigger Property="Text" Value="">
+                                        <Setter Property="ToolTip" Value="{x:Null}"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.Resources>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Stage" Binding="{Binding StageName}" IsReadOnly="True" Width="Auto"/>
+                            <DataGridTextColumn Header="Workspace" Binding="{Binding WorkspaceName}" Width="1.2*" ElementStyle="{StaticResource EllipsisCell}"/>
+                            <DataGridTextColumn Header="Workspace Id" Binding="{Binding WorkspaceId}" Width="*" ElementStyle="{StaticResource EllipsisCell}"/>
+                            <DataGridTextColumn Header="Lakehouse Id" Binding="{Binding LakehouseId}" Width="*" ElementStyle="{StaticResource EllipsisCell}"/>
+                            <DataGridTextColumn Header="Warehouse Id" Binding="{Binding WarehouseId}" Width="*" ElementStyle="{StaticResource EllipsisCell}"/>
+                            <DataGridTextColumn Header="Warehouse Endpoint" Binding="{Binding WarehouseEndpoint}" Width="1.6*" ElementStyle="{StaticResource EllipsisCell}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- SOURCE CONTROL -->
+            <TabItem Header="Source control">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,4,12,4">
+                        <TextBlock Text="Output repository folder (local git working tree holding all generated code — DMS02 SQL, gold warehouse SQL, lakehouse notebook)" Style="{StaticResource Label}"/>
+                        <TextBox x:Name="RepoFolderTextBox" FontFamily="Segoe UI"/>
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0"
+                                   Text="The GitHub repo is this local clone's origin; commit/push happen from a table's Deploy / CI-CD node. Point this at the local working tree of your VVG_PipelineOutputs clone."/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- BEHAVIOR -->
+            <TabItem Header="Behavior">
+                <StackPanel Margin="4,10,12,4">
+                    <CheckBox x:Name="ConfirmClearCheckBox"
+                              Content="Confirm before clearing generated code when switching tables"
+                              ToolTip="When on, switching the selected table prompts before clearing the generated notebook / DMS02 / warehouse code."/>
+                    <TextBlock Style="{StaticResource Hint}" Margin="0,16,0,0"
+                               Text="App settings save to appsettings.json (bin). The gold-warehouse connection takes effect immediately for the next Apply; changes to VVG_Bronze, SchemaStudio, or the Excede database require an app restart to fully apply. Per-stage CI-CD targets save to the dbo._Stage control table."/>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

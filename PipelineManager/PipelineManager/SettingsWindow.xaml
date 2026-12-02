@@ -54,6 +54,10 @@
                     <Button DockPanel.Dock="Right" Content="Browse…" Width="80" Margin="8,0,0,0" Click="BrowseSqlRepoFolder_Click"/>
                     <TextBox x:Name="SqlRepoFolderTextBox" VerticalContentAlignment="Center"/>
                 </DockPanel>
+
+                <TextBlock Text="Startup" FontWeight="Bold" Margin="0,16,0,0"/>
+                <CheckBox x:Name="ShowStartupChooserCheck" Margin="0,6,0,0"
+                          Content="Show the Lakehouse / SQL+Warehouse chooser on startup"/>
             </StackPanel>
         </ScrollViewer>
     </DockPanel>

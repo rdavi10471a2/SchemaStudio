@@ -757,6 +757,87 @@ public static class BronzeCodeGen
         return batches;
     }
 
+    // ---- Gold table for the LAKEHOUSE medallion: [dbo].[<t>] in the Fabric Warehouse, CREATE-IF-ABSENT. ----
+    // Unlike BuildGold's drop+recreate, this PRESERVES the upserted gold history (gold is the serving system of record;
+    // the silver->gold MERGE runs in the notebook -- connector land into [staging].[<t>] + a notebookutils.data MERGE --
+    // so no staging table or merge proc is generated here). Full explicit warehouse-typed columns: a serving copy of
+    // silver (conformed [SourceDB]/[TableName] lead + source columns in order + flag decodes + surrogate keys). The PK is
+    // a separate NONCLUSTERED NOT ENFORCED constraint, added only if the table has none yet. Apply to GoldWarehouseConnection.
+    public static IReadOnlyList<string> BuildGoldTableCreateIfAbsent(
+        string tableName, IReadOnlyList<BronzeColumn> columns, IReadOnlyList<string> primaryKey,
+        IReadOnlyList<SilverSurrogate> surrogateKeys,
+        IReadOnlyList<(BronzeColumn Column, string? Note)>? excluded = null,
+        IReadOnlyList<BronzeColumn>? allColumns = null)
+    {
+        var create = new StringBuilder();
+        create.AppendLine("-- =============================================================================");
+        create.AppendLine($"-- GOLD TABLE (Fabric Warehouse) [dbo].[{tableName}] -- the gold serving layer (copy of silver).");
+        create.AppendLine("-- CREATED ONLY IF ABSENT so the upserted gold history is preserved; the notebook merges");
+        create.AppendLine($"-- [staging].[{tableName}] -> [dbo].[{tableName}] (SourceTS-guarded). Warehouse dialect: byte-varchar");
+        create.AppendLine("-- types; the PK is added separately as NONCLUSTERED NOT ENFORCED (only if the table has none yet).");
+        create.AppendLine("-- =============================================================================");
+        create.AppendLine($"IF OBJECT_ID('[dbo].[{tableName}]') IS NULL");
+        create.AppendLine($"CREATE TABLE [dbo].[{tableName}]");
+        create.AppendLine("(");
+        var goldLines = BuildOrderedColumnLines(allColumns ?? columns, excluded, c => ToWarehouseType(c.SqlType));
+        foreach (var sk in surrogateKeys)
+        {
+            // Match silver: PK surrogate NOT NULL, FK surrogates NULL (they null-propagate when the FK is unset).
+            goldLines.Add($"    , [{sk.OutputName}] {SurrogateSkType(allColumns ?? columns, sk.Columns)} {(sk.IsPrimaryKey ? "NOT NULL" : "NULL")}");
+        }
+        create.AppendLine(string.Join(Environment.NewLine, goldLines));
+        create.AppendLine(");");
+
+        var batches = new List<string> { create.ToString() };
+
+        if (primaryKey.Count > 0)
+        {
+            var keyColumns = new List<string> { $"[{SourceDbColumn}]" };
+            keyColumns.AddRange(primaryKey.Select(k => $"[{DestColumnName(k)}]"));
+            var pk = new StringBuilder();
+            pk.AppendLine("-- Fabric Warehouse PK: NONCLUSTERED NOT ENFORCED, added only if the table has no PK yet.");
+            pk.AppendLine($"IF OBJECT_ID('[dbo].[{tableName}]') IS NOT NULL");
+            pk.AppendLine($"   AND NOT EXISTS (SELECT 1 FROM sys.key_constraints WHERE [type] = 'PK' AND parent_object_id = OBJECT_ID('[dbo].[{tableName}]'))");
+            pk.AppendLine($"    ALTER TABLE [dbo].[{tableName}] ADD CONSTRAINT [PK_gold_{tableName}] PRIMARY KEY NONCLUSTERED ({string.Join(", ", keyColumns)}) NOT ENFORCED;");
+            batches.Add(pk.ToString());
+        }
+
+        return batches;
+    }
+
+    // Explicit STAGING table for the lakehouse gold hop: [staging].[<t>] in the Fabric Warehouse, create-if-absent, NO PK.
+    // Same explicit warehouse-typed columns as gold (a landing mirror of silver); TRUNCATED + connector-APPENDED each run,
+    // then merged into [dbo].[<t>]. Created EXPLICITLY (not connector-inferred varchar(max)). First batch ensures the schema.
+    public static IReadOnlyList<string> BuildGoldStagingTableCreateIfAbsent(
+        string tableName, IReadOnlyList<BronzeColumn> columns,
+        IReadOnlyList<SilverSurrogate> surrogateKeys,
+        IReadOnlyList<(BronzeColumn Column, string? Note)>? excluded = null,
+        IReadOnlyList<BronzeColumn>? allColumns = null)
+    {
+        var create = new StringBuilder();
+        create.AppendLine("-- =============================================================================");
+        create.AppendLine($"-- GOLD STAGING TABLE (Fabric Warehouse) [staging].[{tableName}] -- explicit landing for silver rows.");
+        create.AppendLine($"-- Truncated + connector-APPENDED each run, then merged into [dbo].[{tableName}]. Explicitly typed");
+        create.AppendLine("-- (NOT connector-inferred varchar(max)); created only if absent. No PK (not the system of record).");
+        create.AppendLine("-- =============================================================================");
+        create.AppendLine($"IF OBJECT_ID('[staging].[{tableName}]') IS NULL");
+        create.AppendLine($"CREATE TABLE [staging].[{tableName}]");
+        create.AppendLine("(");
+        var lines = BuildOrderedColumnLines(allColumns ?? columns, excluded, c => ToWarehouseType(c.SqlType));
+        foreach (var sk in surrogateKeys)
+        {
+            // Match silver nullability so the connector APPEND of a null FK surrogate doesn't fail.
+            lines.Add($"    , [{sk.OutputName}] {SurrogateSkType(allColumns ?? columns, sk.Columns)} {(sk.IsPrimaryKey ? "NOT NULL" : "NULL")}");
+        }
+        create.AppendLine(string.Join(Environment.NewLine, lines));
+        create.AppendLine(");");
+        return new[]
+        {
+            "IF SCHEMA_ID('staging') IS NULL EXEC('CREATE SCHEMA [staging];');",
+            create.ToString()
+        };
+    }
+
     private static IReadOnlyList<string> BuildGoldMergeProc(string tableName, IReadOnlyList<BronzeColumn> columns, IReadOnlyList<string> primaryKey, IReadOnlyList<SilverSurrogate> surrogateKeys, IReadOnlyList<BronzeColumn> fullColumns, IReadOnlyList<(BronzeColumn Column, string? Note)>? excluded = null)
     {
         var silverColumns = columns.Where(c => IsRowVersion(c.Name) || !IsBinaryType(c.SqlType)).ToList();
@@ -861,6 +942,65 @@ public static class BronzeCodeGen
         sb.AppendLine("    END CATCH;");
         sb.AppendLine("END;");
         return SilverProcBatches(sb.ToString());
+    }
+
+    // The silver->gold MERGE as a BARE statement (keyless lookup => DELETE + INSERT), for the lakehouse NOTEBOOK to run on
+    // the warehouse via notebookutils.data -- no proc, no logging (unlike BuildGoldMergeProc). Explicit columns (warehouse
+    // T-SQL has no SET */INSERT *). Upsert on [SourceDB] + the source key, SourceTS-guarded (newer wins); a keyless lookup
+    // table is replaced wholesale. Returns one statement (MERGE) or two (DELETE then INSERT) -- the notebook runs them in order.
+    public static IReadOnlyList<string> BuildGoldMergeStatement(
+        string tableName, IReadOnlyList<BronzeColumn> columns, IReadOnlyList<string> primaryKey,
+        IReadOnlyList<SilverSurrogate> surrogateKeys, IReadOnlyList<BronzeColumn> fullColumns,
+        IReadOnlyList<(BronzeColumn Column, string? Note)>? excluded = null)
+    {
+        var silverColumns = columns.Where(c => IsRowVersion(c.Name) || !IsBinaryType(c.SqlType)).ToList();
+        var allColumns = new List<string> { SourceDbColumn, TableNameColumn };
+        allColumns.AddRange(DataColumnNames(silverColumns));
+        allColumns.AddRange(surrogateKeys.Select(sk => sk.OutputName));
+
+        var keyColumns = new List<string> { SourceDbColumn };
+        keyColumns.AddRange(primaryKey.Select(DestColumnName));
+        var keySet = new HashSet<string>(keyColumns, StringComparer.OrdinalIgnoreCase);
+        var updateColumns = allColumns.Where(c => !keySet.Contains(c)).ToList();
+
+        var gold = $"[dbo].[{tableName}]";
+        var staging = $"[staging].[{tableName}]";
+
+        // Keyless lookup: replace the whole table from staging (DELETE then INSERT, run in order).
+        if (keyColumns.Count == 1)
+        {
+            var insert = new StringBuilder();
+            insert.AppendLine($"INSERT INTO {gold}");
+            insert.AppendLine("(");
+            insert.AppendLine(RenderColEntries(ProcColumnEntries(fullColumns, excluded, surrogateKeys, c => $"[{c}]"), "    "));
+            insert.AppendLine(")");
+            insert.AppendLine("SELECT");
+            insert.AppendLine(RenderColEntries(ProcColumnEntries(fullColumns, excluded, surrogateKeys, c => $"src.[{c}]"), "    "));
+            insert.Append($"FROM {staging} AS src;");
+            return new[] { $"DELETE FROM {gold};", insert.ToString() };
+        }
+
+        var joinOn = string.Join(Environment.NewLine + "   AND ", keyColumns.Select(k => $"tgt.[{k}] = src.[{k}]"));
+        var sb = new StringBuilder();
+        sb.AppendLine($"MERGE {gold} AS tgt");
+        sb.AppendLine($"USING {staging} AS src");
+        sb.AppendLine("   ON  " + joinOn);
+        if (updateColumns.Count > 0)
+        {
+            sb.AppendLine("WHEN MATCHED AND src.[SourceTS] > tgt.[SourceTS] THEN");
+            sb.AppendLine("    UPDATE SET");
+            sb.AppendLine(RenderColEntries(ProcColumnEntries(fullColumns, excluded, surrogateKeys, c => $"tgt.[{c}] = src.[{c}]", keySet), "        "));
+        }
+        sb.AppendLine("WHEN NOT MATCHED BY TARGET THEN");
+        sb.AppendLine("    INSERT");
+        sb.AppendLine("    (");
+        sb.AppendLine(RenderColEntries(ProcColumnEntries(fullColumns, excluded, surrogateKeys, c => $"[{c}]"), "    "));
+        sb.AppendLine("    )");
+        sb.AppendLine("    VALUES");
+        sb.AppendLine("    (");
+        sb.AppendLine(RenderColEntries(ProcColumnEntries(fullColumns, excluded, surrogateKeys, c => $"src.[{c}]"), "    "));
+        sb.Append("    );");
+        return new[] { sb.ToString() };
     }
 
     // The one-per-line merge-log INSERT (TableName + inserted/updated/deleted + timing), shared by the gold AND silver

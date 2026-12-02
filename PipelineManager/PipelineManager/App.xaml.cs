@@ -33,6 +33,41 @@ public partial class App : Application
 
         AppSettings.Load();
         base.OnStartup(e);
+        LaunchStartupWindow();
+    }
+
+    // No StartupUri: we choose which hub opens. Show the mode chooser (unless suppressed), then open the Lakehouse hub
+    // or the SQL-DB/Warehouse hub as the application's main window. ShutdownMode is held explicit across the modal
+    // chooser so dismissing it doesn't exit the app, then set to close-with-main-window.
+    private void LaunchStartupWindow()
+    {
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        try
+        {
+            var mode = AppSettings.Current.StartupMode;
+            if (AppSettings.Current.ShowStartupModeChooser)
+            {
+                var chooser = new ModeSelectDialog();
+                if (chooser.ShowDialog() == true)
+                {
+                    mode = chooser.SelectedMode;
+                }
+            }
+
+            Window hub = mode == AppStartupMode.SqlWarehouse
+                ? new PipelineManager.MainWindow()
+                : new AddExcedeToLakehouseWindow(
+                    AppSettings.Current.ConnectionString,
+                    PipelineManager.MainWindow.ExcedeDatabaseName,
+                    AppSettings.Current.SchemaStudioConnectionString);
+
+            this.MainWindow = hub;
+            hub.Show();
+        }
+        finally
+        {
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
+        }
     }
 
     private static void ShowError(string title, Exception ex)

@@ -1,0 +1,221 @@
+<Window x:Class="PipelineManager.AddExcedeToLakehouseWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:PipelineManager"
+        Title="Add Excede to Lakehouse" Height="820" Width="1400"
+        WindowStartupLocation="CenterOwner" WindowState="Maximized" FontSize="14">
+    <Window.Resources>
+        <!-- Roomier, evenly-spaced buttons and tab headers across the whole window. -->
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="12,6"/>
+            <Setter Property="Margin" Value="4"/>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="Margin" Value="3"/>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="8" Background="#F3F4F6"
+                BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
+            <DockPanel>
+                <Button x:Name="ToggleLeftButton" Content="«" DockPanel.Dock="Left"
+                        Click="ToggleLeftPanel_Click" ToolTip="Hide the pipelines panel"/>
+                <Button Content="Settings" DockPanel.Dock="Right" Click="Settings_Click"
+                        ToolTip="Configure connections (VVG_Bronze, Schema Studio, …)."/>
+                <Button Content="Fabric API" DockPanel.Dock="Right" Click="FabricApiTest_Click"
+                        ToolTip="Test the Fabric REST API: fetch an existing notebook's definition by GUID."/>
+                <TextBlock x:Name="HeaderText" FontWeight="Bold" VerticalAlignment="Center" Text="Loading…"/>
+            </DockPanel>
+        </Border>
+
+        <Border DockPanel.Dock="Bottom" Padding="8" Background="#F3F4F6"
+                BorderBrush="#DDDDDD" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <Button Content="Close" DockPanel.Dock="Right" Click="Close_Click"/>
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" Text=""/>
+            </DockPanel>
+        </Border>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="LeftColumn" Width="360" MinWidth="220"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- LHS: lakehouse pipelines (master) over their tables (detail), like the main pipeline page. -->
+            <Grid x:Name="LeftPanel" Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="2*" MinHeight="120"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="3*" MinHeight="160"/>
+                </Grid.RowDefinitions>
+
+                <!-- Pipelines (master) -->
+                <DockPanel Grid.Row="0">
+                    <Border DockPanel.Dock="Top" Padding="6" Background="#F3F4F6" BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
+                        <TextBlock Text="LAKEHOUSE PIPELINES" FontWeight="Bold"/>
+                    </Border>
+                    <Border DockPanel.Dock="Bottom" Padding="6" BorderBrush="#DDDDDD" BorderThickness="0,1,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Add" Click="AddPipeline_Click" ToolTip="Create a new lakehouse pipeline."/>
+                            <Button Content="Edit" Click="EditPipeline_Click" ToolTip="Rename / edit the selected pipeline."/>
+                            <Button Content="Delete" Click="DeletePipeline_Click" ToolTip="Delete the selected pipeline (its table membership only)."/>
+                            <Button Content="Refresh" Click="RefreshPipelines_Click" ToolTip="Reload the pipeline list from the database."/>
+                        </StackPanel>
+                    </Border>
+                    <ListBox x:Name="PipelineList" ItemsSource="{Binding Pipelines}" DisplayMemberPath="PipelineName"
+                             SelectionChanged="PipelineList_SelectionChanged"/>
+                </DockPanel>
+
+                <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="#C8CDD4"/>
+
+                <!-- Tables in the selected pipeline -->
+                <DockPanel Grid.Row="2">
+                    <Border DockPanel.Dock="Top" Padding="6" Background="#F3F4F6" BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="TABLES in  " FontWeight="Bold"/>
+                                <TextBlock x:Name="SelectedPipelineText" FontWeight="Bold" Text="(none)"/>
+                            </StackPanel>
+                            <TextBlock x:Name="TableInPipelinesText" Foreground="#555555" FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap" Text=""/>
+                        </StackPanel>
+                    </Border>
+                    <Border DockPanel.Dock="Bottom" Padding="6" BorderBrush="#DDDDDD" BorderThickness="0,1,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Remove from pipeline" Click="DeleteTable_Click" ToolTip="Remove the selected table from this pipeline's run list."/>
+                            <Button Content="Save" Click="SaveTables_Click" ToolTip="Save the run settings (sequence, enabled, all-time/from-date) for this pipeline's tables."/>
+                        </StackPanel>
+                    </Border>
+                    <Expander DockPanel.Dock="Bottom" Header="Object names (detail)" Padding="6" IsExpanded="False" BorderBrush="#DDDDDD" BorderThickness="0,1,0,0">
+                        <TextBox x:Name="ObjectNamesBox" IsReadOnly="True" FontFamily="Consolas" FontSize="13" BorderThickness="0" Background="Transparent" TextWrapping="NoWrap" MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+                    </Expander>
+                    <DataGrid x:Name="TablesGridLakehouse" ItemsSource="{Binding TablesLakehouse}" AutoGenerateColumns="False"
+                              CanUserAddRows="False" SelectionMode="Single" GridLinesVisibility="Horizontal"
+                              SelectionChanged="TablesGridLakehouse_SelectionChanged">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Table" Binding="{Binding BronzeTableName}" Width="*"/>
+                            <DataGridTextColumn Header="Seq" Binding="{Binding GroupSeq}" Width="44"/>
+                            <DataGridCheckBoxColumn Header="On" Binding="{Binding Enabled}" Width="36"/>
+                            <DataGridCheckBoxColumn Header="All" Binding="{Binding AllTime}" Width="36"/>
+                            <DataGridTemplateColumn Header="FromDate" Width="104">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <DatePicker SelectedDate="{Binding FromDate, UpdateSourceTrigger=PropertyChanged}" BorderThickness="0" Background="Transparent"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Notebook" Width="190"
+                                                Binding="{Binding NotebookName, UpdateSourceTrigger=PropertyChanged}"/>
+                            <DataGridTextColumn Header="Notebook GUID" Width="300"
+                                                Binding="{Binding NotebookId, UpdateSourceTrigger=PropertyChanged}"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </Grid>
+
+            <GridSplitter x:Name="LeftSplitter" Grid.Column="1" Width="6" HorizontalAlignment="Center"
+                          VerticalAlignment="Stretch" Background="#C8CDD4"/>
+
+            <!-- RHS: date/lookback + Generate, then the generated Spark notebook and the DMS02 bronze SQL -->
+            <DockPanel Grid.Column="2">
+                <!-- Pick ANY Excede table to define/generate (dropdown), and add the current one to the selected pipeline. -->
+                <Border DockPanel.Dock="Top" Padding="6" Background="#F3F4F6"
+                        BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Excede table:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <ComboBox x:Name="ExcedeTableCombo" Width="280" IsEditable="True" VerticalAlignment="Center"
+                                  DisplayMemberPath="Display"
+                                  DropDownClosed="ExcedeTableCombo_DropDownClosed" KeyUp="ExcedeTableCombo_KeyUp"
+                                  ToolTip="Pick any Excede source table to define and generate. It loads when you commit a choice — pick from the list or press Enter."/>
+                        <Button Content="Refresh" Click="RefreshExcede_Click"
+                                ToolTip="Reload the list of Excede source tables."/>
+                        <Border Width="1" Background="#DDDDDD" Margin="12,2"/>
+                        <Button x:Name="AddToPipelineButton" Content="Add to pipeline"
+                                Click="AddToPipeline_Click" IsEnabled="False"
+                                ToolTip="Add the selected Excede table to the selected pipeline's run list."/>
+                    </StackPanel>
+                </Border>
+                <Border DockPanel.Dock="Top" Padding="8" Background="#F8F8F8"
+                        BorderBrush="#DDDDDD" BorderThickness="0,0,0,1">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Date field:" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="DateFieldCombo" Width="180" Margin="6,0,0,0"
+                                  SelectionChanged="DateField_SelectionChanged"/>
+                        <TextBlock Text="Lookback:" VerticalAlignment="Center" Margin="14,0,0,0"/>
+                        <ComboBox x:Name="LookbackCombo" Width="170" Margin="6,0,0,0"
+                                  DisplayMemberPath="Display" SelectedValuePath="Token"/>
+                        <Button x:Name="GenerateButton" Content="Generate" Margin="16,4,4,4"
+                                Click="Generate_Click" IsEnabled="False"/>
+                        <TextBlock x:Name="GenerateTargetText" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#666"/>
+                    </StackPanel>
+                </Border>
+
+                <TabControl>
+                    <!-- Source columns: choose what flows to silver (bronze keeps all); shared with the SQL pipeline. -->
+                    <TabItem Header="Source columns">
+                        <DockPanel Margin="8">
+                            <TextBlock DockPanel.Dock="Top" Margin="0,0,0,6" TextWrapping="Wrap" Foreground="#666"
+                                       Text="Columns that flow to silver (bronze keeps all). Uncheck one and note why; PK columns are always kept. Saved to _ExcedeETLColumn and shared with the Base View Creator / SQL pipeline."/>
+                            <Button x:Name="SaveColumnsButton" DockPanel.Dock="Bottom" HorizontalAlignment="Left"
+                                    Content="Save column selections" Margin="0,6,0,0" Click="SaveColumns_Click"/>
+                            <DataGrid x:Name="ColumnsGrid" AutoGenerateColumns="False" CanUserAddRows="False"
+                                      HeadersVisibility="Column" GridLinesVisibility="Horizontal">
+                                <DataGrid.Columns>
+                                    <DataGridCheckBoxColumn Header="Include" Width="60"
+                                                            Binding="{Binding Included, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <DataGridTextColumn Header="Column" Binding="{Binding ColumnName}" IsReadOnly="True" Width="170"/>
+                                    <DataGridTextColumn Header="Type" Binding="{Binding SqlType}" IsReadOnly="True" Width="110"/>
+                                    <DataGridTextColumn Header="Business name" Binding="{Binding BusinessName}" IsReadOnly="True" Width="180"/>
+                                    <DataGridTextColumn Header="Business description" Binding="{Binding BusinessDescription}" IsReadOnly="True" Width="360">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="TextWrapping" Value="Wrap"/>
+                                                <Setter Property="ToolTip" Value="{Binding BusinessDescription}"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <DataGridTextColumn Header="Why not (note)" Width="140"
+                                                        Binding="{Binding ExcludeNote, UpdateSourceTrigger=PropertyChanged}"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </TabItem>
+                    <!-- Step 1: DMS02 bronze (SQL, Azure SQL MI) — table DDL + Load + GetChanges, one sub-tab each. -->
+                    <TabItem Header="1 · DMS02 bronze (SQL)">
+                        <TabControl x:Name="Dms02Tabs" TabStripPlacement="Left"/>
+                    </TabItem>
+                    <!-- Step 2: lakehouse bronze (Spark) — setup + create table + MERGE staging to bronze. -->
+                    <TabItem Header="2 · Lakehouse bronze (Spark)">
+                        <TabControl x:Name="BronzeTabs" TabStripPlacement="Left"/>
+                    </TabItem>
+                    <!-- Step 3: lakehouse silver (Spark) — create table + MERGE bronze to silver. (medallion ends here) -->
+                    <TabItem Header="3 · Lakehouse silver (Spark)">
+                        <TabControl x:Name="SilverTabs" TabStripPlacement="Left"/>
+                    </TabItem>
+                    <!-- Step 4: gold (Fabric Warehouse) — the gold serving table DDL, applied to the gold warehouse. -->
+                    <TabItem Header="4 · Gold table (Warehouse)">
+                        <TabControl x:Name="GoldTabs" TabStripPlacement="Left"/>
+                    </TabItem>
+                    <!-- The full Spark notebook, one copyable textbox per cell (tab-in-tab), in run order. -->
+                    <TabItem Header="Full notebook (Spark)">
+                        <TabControl x:Name="NotebookTabs" TabStripPlacement="Left"/>
+                    </TabItem>
+                </TabControl>
+            </DockPanel>
+
+            <!-- Busy overlay: shown during DB-bound work (table column load, or an Apply running against the DB). -->
+            <Grid x:Name="BusyOverlay" Grid.ColumnSpan="3" Background="#B0FFFFFF" Visibility="Collapsed">
+                <Border Background="White" BorderBrush="#D9DEE5" BorderThickness="1" CornerRadius="6"
+                        Padding="24,18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <StackPanel>
+                        <ProgressBar IsIndeterminate="True" Width="240" Height="6"/>
+                        <TextBlock x:Name="BusyText" Text="Loading…" Margin="0,10,0,0" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</Window>

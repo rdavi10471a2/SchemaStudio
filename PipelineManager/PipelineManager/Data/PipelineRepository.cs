@@ -197,6 +197,135 @@ public sealed class PipelineRepository
         return rows.ToList();
     }
 
+    // ---- Lakehouse pipelines (dbo._Pipeline_Lakehouse / dbo._PipelineTable_Lakehouse) ----
+    // Parallel to the FSQL control tables, for the Fabric LAKEHOUSE target. Unlike FSQL (object names on the
+    // _ExcedeETLTable catalog), the lakehouse membership row carries its own object names -- DMS02 extract procs plus
+    // the staging/bronze/silver Delta tables and the Spark notebook; the medallion ends at silver (no gold). TableId
+    // resolves the table name through the shared _ExcedeETLTable catalog.
+
+    public async Task<List<Pipeline>> GetPipelinesLakehouseAsync()
+    {
+        await using var cn = Open();
+        var rows = await cn.QueryAsync<Pipeline>(
+            "SELECT PipelineId, PipelineName, WorkspaceName, RunSeq, Enabled FROM dbo.[_Pipeline_Lakehouse] ORDER BY RunSeq, PipelineName;");
+        return rows.ToList();
+    }
+
+    public async Task SavePipelineLakehouseAsync(Pipeline pipeline)
+    {
+        await using var cn = Open();
+        if (pipeline.PipelineId == 0)
+        {
+            pipeline.PipelineId = await cn.ExecuteScalarAsync<int>(
+                @"INSERT INTO dbo.[_Pipeline_Lakehouse] (PipelineName, WorkspaceName, RunSeq, Enabled)
+                  OUTPUT INSERTED.PipelineId
+                  VALUES (@PipelineName, @WorkspaceName, @RunSeq, @Enabled);", pipeline);
+        }
+        else
+        {
+            await cn.ExecuteAsync(
+                @"UPDATE dbo.[_Pipeline_Lakehouse]
+                  SET PipelineName = @PipelineName, WorkspaceName = @WorkspaceName,
+                      RunSeq = @RunSeq, Enabled = @Enabled
+                  WHERE PipelineId = @PipelineId;", pipeline);
+        }
+    }
+
+    public async Task DeletePipelineLakehouseAsync(int pipelineId)
+    {
+        await using var cn = Open();
+        await cn.ExecuteAsync("DELETE FROM dbo.[_Pipeline_Lakehouse] WHERE PipelineId = @pipelineId;", new { pipelineId });
+    }
+
+    public async Task<int> GetTableCountForPipelineLakehouseAsync(string pipelineName)
+    {
+        await using var cn = Open();
+        return await cn.ExecuteScalarAsync<int>(
+            @"SELECT COUNT(*)
+              FROM dbo.[_PipelineTable_Lakehouse] t
+              JOIN dbo.[_Pipeline_Lakehouse] p ON p.PipelineId = t.PipelineId
+              WHERE p.PipelineName = @pipelineName;", new { pipelineName });
+    }
+
+    // A membership row joined to its pipeline and to the Excede ETL table catalog (for the table name). The lakehouse
+    // object names live on the membership row itself.
+    public async Task<List<PipelineTableLakehouse>> GetTablesLakehouseAsync()
+    {
+        await using var cn = Open();
+        var rows = await cn.QueryAsync<PipelineTableLakehouse>(
+            @"SELECT t.PipelineTableId, t.PipelineId, p.PipelineName, t.TableId, e.TableName AS BronzeTableName,
+                     t.GroupSeq, t.Enabled, t.AllTime, t.FromDate,
+                     t.Dms02LoadProc, t.Dms02GetChangesProc, t.LakehouseStagingTable, t.LakehouseBronzeTable,
+                     t.LakehouseSilverTable, t.NotebookName, t.NotebookId
+              FROM dbo.[_PipelineTable_Lakehouse] t
+              JOIN dbo.[_Pipeline_Lakehouse] p ON p.PipelineId = t.PipelineId
+              JOIN dbo.[_ExcedeETLTable]     e ON e.TableId    = t.TableId
+              ORDER BY p.PipelineName, t.GroupSeq, e.TableName;");
+        return rows.ToList();
+    }
+
+    // Persists a table's membership in a lakehouse pipeline. Resolves/creates the shared catalog row for the name (to
+    // get TableId -- the lakehouse object names themselves are stored on the membership row), then upserts the membership.
+    public async Task SaveTableLakehouseAsync(PipelineTableLakehouse table)
+    {
+        table.TableId = await EnsureExcedeTableIdAsync(table.BronzeTableName);
+
+        await using var cn = Open();
+        if (table.PipelineTableId == 0)
+        {
+            var existingId = await cn.ExecuteScalarAsync<int?>(
+                "SELECT PipelineTableId FROM dbo.[_PipelineTable_Lakehouse] WHERE PipelineId = @PipelineId AND TableId = @TableId;",
+                table);
+            if (existingId is int found)
+            {
+                table.PipelineTableId = found;
+            }
+        }
+
+        if (table.PipelineTableId == 0)
+        {
+            table.PipelineTableId = await cn.ExecuteScalarAsync<int>(
+                @"INSERT INTO dbo.[_PipelineTable_Lakehouse]
+                      (PipelineId, TableId, GroupSeq, Enabled, AllTime, FromDate,
+                       Dms02LoadProc, Dms02GetChangesProc, LakehouseStagingTable, LakehouseBronzeTable,
+                       LakehouseSilverTable, NotebookName, NotebookId)
+                  OUTPUT INSERTED.PipelineTableId
+                  VALUES (@PipelineId, @TableId, @GroupSeq, @Enabled, @AllTime, @FromDate,
+                          @Dms02LoadProc, @Dms02GetChangesProc, @LakehouseStagingTable, @LakehouseBronzeTable,
+                          @LakehouseSilverTable, @NotebookName, @NotebookId);", table);
+        }
+        else
+        {
+            await cn.ExecuteAsync(
+                @"UPDATE dbo.[_PipelineTable_Lakehouse]
+                  SET TableId = @TableId, GroupSeq = @GroupSeq, Enabled = @Enabled, AllTime = @AllTime, FromDate = @FromDate,
+                      Dms02LoadProc = @Dms02LoadProc, Dms02GetChangesProc = @Dms02GetChangesProc,
+                      LakehouseStagingTable = @LakehouseStagingTable, LakehouseBronzeTable = @LakehouseBronzeTable,
+                      LakehouseSilverTable = @LakehouseSilverTable, NotebookName = @NotebookName, NotebookId = @NotebookId
+                  WHERE PipelineTableId = @PipelineTableId;", table);
+        }
+    }
+
+    public async Task DeleteTableLakehouseAsync(int pipelineTableId)
+    {
+        await using var cn = Open();
+        await cn.ExecuteAsync("DELETE FROM dbo.[_PipelineTable_Lakehouse] WHERE PipelineTableId = @pipelineTableId;", new { pipelineTableId });
+    }
+
+    /// <summary>Lakehouse pipeline names that include the given table (via the catalog), for the "In pipelines" indicator.</summary>
+    public async Task<List<string>> GetPipelinesForTableLakehouseAsync(string tableName)
+    {
+        await using var cn = Open();
+        var rows = await cn.QueryAsync<string>(
+            @"SELECT p.PipelineName
+              FROM dbo.[_PipelineTable_Lakehouse] t
+              JOIN dbo.[_Pipeline_Lakehouse] p ON p.PipelineId = t.PipelineId
+              JOIN dbo.[_ExcedeETLTable]     e ON e.TableId    = t.TableId
+              WHERE e.TableName = @tableName
+              ORDER BY p.PipelineName;", new { tableName });
+        return rows.ToList();
+    }
+
     // ---- Column selection catalog (dbo._ExcedeETLColumn) ----
 
     /// <summary>The catalog TableId for a table name, or 0 if it has no catalog row yet.</summary>

@@ -1,0 +1,41 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <!-- Dead-code detection at build: run the IDE/Roslyn analyzers (IDE0051 "unused private members", etc.) during
+         build, not just in the IDE. Severities are set in .editorconfig. Catches PRIVATE dead code; public unused
+         members need whole-program reference analysis (done separately). -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.72" />
+    <PackageReference Include="Azure.Identity" Version="1.14.2" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.3" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.5" />
+    <PackageReference Include="DiffPlex" Version="1.9.0" />
+    <PackageReference Include="DiffPlex.Wpf" Version="1.9.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SchemaStudio.Data\SchemaStudio.Data.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <!-- The classic MainWindow was RETIRED in favor of the tree-shell StudioShellWindow (the only window). Its files are
+       emptied and excluded from the build so they compile to nothing; `git rm` them when convenient. -->
+  <ItemGroup>
+    <Page Remove="MainWindow.xaml" />
+    <Compile Remove="MainWindow.xaml.cs" />
+  </ItemGroup>
+
+</Project>
